@@ -290,10 +290,17 @@ export function InspectionsPanel({
   const [searchQuery, setSearchQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("ALL");
   const [expandedIds, setExpandedIds] = useState<Record<string, boolean>>(() => {
-    const firstEditable = inspections.find(
-      (i) => i.status === "DRAFT" || i.status === "RETURNED" || i.status === "REOPENED"
-    );
-    const defaultTarget = firstEditable ?? inspections[0];
+    let defaultTarget: InspectionRow | undefined;
+    if (!caps.canInspectField && caps.canReviewInspections) {
+      defaultTarget = inspections.find((i) => i.status === "SUBMITTED") ?? inspections[0];
+    } else if (!caps.canInspectField && !caps.canReviewInspections && caps.canGenerateOrPrintDocs) {
+      defaultTarget = inspections.find((i) => i.status === "APPROVED") ?? inspections[0];
+    } else {
+      defaultTarget =
+        inspections.find(
+          (i) => i.status === "DRAFT" || i.status === "RETURNED" || i.status === "REOPENED"
+        ) ?? inspections[0];
+    }
     return defaultTarget ? { [defaultTarget.id]: true } : {};
   });
   const [offlineExpanded, setOfflineExpanded] = useState(false);

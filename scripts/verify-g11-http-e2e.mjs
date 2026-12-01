@@ -230,7 +230,7 @@ async function main() {
       }
       if (authedPage === "/operations") {
         assert.ok(html.includes("Dokumen PDF"), "Missing Documents & Batch Print section on /operations");
-        assert.ok(html.includes("MODE BACA SAJA"), "Missing read-only audit badge on /operations");
+        assert.ok(/mode baca saja/i.test(html), "Missing read-only audit badge on /operations");
       }
     }
 
