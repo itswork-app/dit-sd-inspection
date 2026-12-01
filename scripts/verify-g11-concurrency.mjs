@@ -218,7 +218,7 @@ async function main() {
   console.log("    PASS: 1 REGISTERED, 3 CONFLICT_REVIEW_REQUIRED (zero unit_id leak), 1 canonical row");
 
   // =========================================================================
-  // TEST 3: LG-33 — Global Active Claim Race (4 Inspectors claiming same unit)
+  // TEST 3: LG-33 — Global Active Claim Race (4 Inspectors claiming same unit) [TC-INSP-003][TC-CMD-018-007]
   // =========================================================================
   console.log("==> [LG-33] Running 4-way concurrent global active unit claim race...");
   const unitRes = await runCmdAs(
@@ -313,7 +313,7 @@ async function main() {
   console.log("    PASS: 6 concurrent prints yielded exact contiguous sequences [1, 2, 3, 4, 5, 6]");
 
   // =========================================================================
-  // TEST 6: LG-41 — Idempotency Replay vs Tampered Payload Rejection
+  // TEST 6: LG-41 — Idempotency Replay vs Tampered Payload Rejection [TC-CMD-018-008][TC-CMD-018-009]
   // =========================================================================
   console.log("==> [LG-41] Verifying idempotency replay and key-reuse tampering guard...");
   const idem1 = await runCmdAs(SA_AUTH, `public.cmd_create_project_v1('g11-idem-same', 'G11-IDEM-P', 'Idem Project', 'Asia/Jakarta')`);

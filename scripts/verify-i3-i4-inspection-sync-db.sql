@@ -138,7 +138,7 @@ BEGIN
   );
   v_assign_id := (v_res->>'assignment_id')::uuid;
 
-  -- Switch to Inspector 1: Register & Claim unit 1 (CMD-026)
+  -- Switch to Inspector 1: Register & Claim unit 1 (CMD-026) [TC-INSP-002]
   PERFORM set_config('request.jwt.claim.sub', '30000002-0000-4000-8000-000000000002', true);
   v_res := public.cmd_register_canonical_unit_v1('s3-u1-0001', v_proj_id, v_inst_id, 'SN-S3-001', '{}'::jsonb);
   v_unit_id := (v_res->>'unit_id')::uuid;
@@ -151,14 +151,14 @@ BEGIN
   v_claim_id := (v_res->>'claim_id')::uuid;
   v_insp_id := (v_res->>'inspection_id')::uuid;
 
-  -- Inspector 2 CANNOT claim same unit while active (global unique active claim)
+  -- Inspector 2 CANNOT claim same unit while active (global unique active claim) [TC-INSP-003]
   PERFORM set_config('request.jwt.claim.sub', '30000003-0000-4000-8000-000000000003', true);
   v_res := public.cmd_claim_unit_v1('s3-clm-dup', v_unit_id, v_assoc_id, v_assign_id, 60);
   IF v_res->>'status' <> 'ACTIVE_CLAIM_EXISTS' THEN
     RAISE EXCEPTION 'CMD-026 ACTIVE_CLAIM_EXISTS FAIL: %', v_res;
   END IF;
 
-  -- Back to Inspector 1: submit incomplete draft -> INCOMPLETE
+  -- Back to Inspector 1: submit incomplete draft -> INCOMPLETE [TC-INSP-006]
   PERFORM set_config('request.jwt.claim.sub', '30000002-0000-4000-8000-000000000002', true);
   v_res := public.cmd_submit_inspection_v1('s3-sub-inc', v_insp_id, 1, 'Incomplete attempt');
   IF v_res->>'status' <> 'INCOMPLETE' THEN
@@ -201,7 +201,7 @@ BEGIN
   END IF;
   v_dev_id := (v_res->>'device_id')::uuid;
 
-  -- Stale version (1 instead of 2) triggers CONFLICTED and sets has_unresolved_sync_conflict = true (blocks submit!)
+  -- Stale version (1 instead of 2) triggers CONFLICTED and sets has_unresolved_sync_conflict = true (blocks submit!) [TC-INSP-010][TC-OFF-008]
   v_res := public.cmd_sync_batch_v1(
     's3-syn-stl', v_dev_id, 'batch-stale-0001',
     pg_catalog.jsonb_build_array(pg_catalog.jsonb_build_object(
@@ -242,14 +242,14 @@ BEGIN
     RAISE EXCEPTION 'CMD-035 APPLIED FAIL: %', v_res;
   END IF;
 
-  -- Submit Revision 1 (CMD-029: row_version 4 -> 5)
+  -- Submit Revision 1 (CMD-029: row_version 4 -> 5) [TC-INSP-008]
   v_res := public.cmd_submit_inspection_v1('s3-sub-ok1', v_insp_id, 4, 'Ready for review');
   IF v_res->>'status' <> 'SUBMITTED' OR v_res->>'revision_no' <> '1' THEN
     RAISE EXCEPTION 'CMD-029 SUBMIT FAIL: %', v_res;
   END IF;
   v_rev1_id := (v_res->>'revision_id')::uuid;
 
-  -- Self-approve by Inspector 1 (who also holds reviewer role) MUST FAIL SOD_VIOLATION!
+  -- Self-approve by Inspector 1 (who also holds reviewer role) MUST FAIL SOD_VIOLATION! [TC-AUTH-008][TC-CMD-018-006]
   v_res := public.cmd_approve_inspection_v1('s3-sod-app', v_insp_id, v_rev1_id, 1, 'Self approve attempt');
   IF v_res->>'status' <> 'SOD_VIOLATION' THEN
     RAISE EXCEPTION 'CMD-031 SOD FAIL: %', v_res;
@@ -261,14 +261,14 @@ BEGIN
     RAISE EXCEPTION 'CMD-027 UNDER_REVIEW GUARD FAIL: %', v_res;
   END IF;
 
-  -- Switch to Reviewer 1: Return Revision 1 (CMD-030)
+  -- Switch to Reviewer 1: Return Revision 1 (CMD-030) [TC-INSP-011]
   PERFORM set_config('request.jwt.claim.sub', '30000004-0000-4000-8000-000000000004', true);
   v_res := public.cmd_return_inspection_v1('s3-ret-001', v_insp_id, v_rev1_id, 1, 'Please clarify voltage reading note');
   IF v_res->>'status' <> 'RETURNED' THEN
     RAISE EXCEPTION 'CMD-030 RETURN FAIL: %', v_res;
   END IF;
 
-  -- Inspector 1 corrects and submits Revision 2 (CMD-029)
+  -- Inspector 1 corrects and submits Revision 2 (CMD-029) [TC-INSP-012]
   PERFORM set_config('request.jwt.claim.sub', '30000002-0000-4000-8000-000000000002', true);
   v_res := public.cmd_submit_inspection_v1('s3-sub-ok2', v_insp_id, 6, 'Resubmitted revision 2');
   IF v_res->>'status' <> 'SUBMITTED' OR v_res->>'revision_no' <> '2' THEN
@@ -283,7 +283,7 @@ BEGIN
     RAISE EXCEPTION 'CMD-031 APPROVE FAIL: %', v_res;
   END IF;
 
-  -- Super Admin reopens approved inspection (CMD-032; clears owner so explicit claim required per IDC-O05)
+  -- Super Admin reopens approved inspection (CMD-032; clears owner so explicit claim required per IDC-O05) [TC-INSP-013]
   PERFORM set_config('request.jwt.claim.sub', '30000001-0000-4000-8000-000000000001', true);
   v_res := public.cmd_reopen_inspection_v1('s3-reo-001', v_insp_id, v_rev2_id, 8, 'Audit discrepancy requires re-check');
   IF v_res->>'status' <> 'REOPENED' THEN
@@ -297,7 +297,7 @@ BEGIN
     RAISE EXCEPTION 'IDC-O05 REOPEN CLAIM GUARD FAIL: %', v_res;
   END IF;
 
-  -- SES-001 Packed-Unit Abort flow on Unit 2 (CMD-055 -> CMD-056 -> permanently terminal ABORTED)
+  -- SES-001 Packed-Unit Abort flow on Unit 2 (CMD-055 -> CMD-056 -> permanently terminal ABORTED) [TC-SESSION-003]
   v_res := public.cmd_register_canonical_unit_v1('s3-u2-0001', v_proj_id, v_inst_id, 'SN-S3-002', '{}'::jsonb);
   v_unit2_id := (v_res->>'unit_id')::uuid;
   v_assoc2_id := (v_res->>'association_id')::uuid;
