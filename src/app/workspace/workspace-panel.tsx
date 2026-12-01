@@ -2,6 +2,8 @@
 
 import { useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
+import { FeedbackBanner, type FeedbackState } from "@/components/ui/feedback-banner";
+import { StatusBadge } from "@/components/ui/status-badge";
 
 type ProjectRow = {
   id: string;
@@ -146,7 +148,7 @@ export function WorkspacePanel({
 }: WorkspacePanelProps) {
   const router = useRouter();
   const [busyKey, setBusyKey] = useState<string | null>(null);
-  const [feedback, setFeedback] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
+  const [feedback, setFeedback] = useState<FeedbackState>(null);
 
   // Project & Capacity
   const [projCode, setProjCode] = useState("");
@@ -404,11 +406,7 @@ export function WorkspacePanel({
 
   return (
     <div className="admin-section">
-      {feedback ? (
-        <p className={feedback.kind === "ok" ? "auth-success" : "auth-error"} role="status">
-          {feedback.text}
-        </p>
-      ) : null}
+      <FeedbackBanner feedback={feedback} onDismiss={() => setFeedback(null)} />
 
       <div className="admin-grid">
         <section className="admin-panel" aria-labelledby="projects-heading">
@@ -426,13 +424,7 @@ export function WorkspacePanel({
                       <strong>
                         {p.code} — {p.name}
                       </strong>
-                      <span
-                        className={`status-badge ${
-                          p.status === "ACTIVE" ? "status-badge-approved" : "status-badge-disabled"
-                        }`}
-                      >
-                        {p.status} · v{p.row_version}
-                      </span>
+                      <StatusBadge status={p.status} suffix={`· v${p.row_version}`} />
                     </div>
                     <p className="rbac-meta">
                       Zona waktu: {p.timezone} · Kapasitas Inspector:{" "}
@@ -525,9 +517,7 @@ export function WorkspacePanel({
                 <article key={s.id} className="admin-item">
                   <div className="admin-item-header">
                     <strong>{s.code}</strong>
-                    <span className="status-badge">
-                      {s.status} · v{s.row_version}
-                    </span>
+                    <StatusBadge status={s.status} suffix={`· v${s.row_version}`} />
                   </div>
                   <p className="rbac-meta">
                     {new Date(s.starts_at).toLocaleString("id-ID")} —{" "}
@@ -823,9 +813,7 @@ export function WorkspacePanel({
                       <strong>
                         {inst.code} — {inst.name}
                       </strong>
-                      <span className="status-badge">
-                        {inst.status} · {inst.instrument_type}
-                      </span>
+                      <StatusBadge status={inst.status} suffix={`· ${inst.instrument_type}`} />
                     </div>
                     {vers.map((v) => (
                       <div key={v.id} className="admin-inline">
@@ -984,9 +972,12 @@ export function WorkspacePanel({
                   <article key={assoc.id} className="admin-item">
                     <div className="admin-item-header">
                       <strong>
-                        {u?.instrument_type ?? "UNIT"} · {u?.serial_normalized ?? u?.serial_raw ?? assoc.unit_id.slice(0, 8)}
+                        {u?.instrument_type ?? "UNIT"} ·{" "}
+                        <span className="mono">
+                          {u?.serial_normalized ?? u?.serial_raw ?? assoc.unit_id.slice(0, 8)}
+                        </span>
                       </strong>
-                      <span className="status-badge status-badge-approved">{assoc.status}</span>
+                      <StatusBadge status={assoc.status} />
                     </div>
                     {projAssignments.length > 0 ? (
                       <div className="admin-inline">
@@ -1044,9 +1035,9 @@ export function WorkspacePanel({
                 <article key={c.id} className="admin-item">
                   <div className="admin-item-header">
                     <strong>
-                      {c.instrument_type} · {c.serial_normalized}
+                      {c.instrument_type} · <span className="mono">{c.serial_normalized}</span>
                     </strong>
-                    <span className="status-badge status-badge-pending">{c.status}</span>
+                    <StatusBadge status={c.status} />
                   </div>
                 </article>
               ))}

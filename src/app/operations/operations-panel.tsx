@@ -2,6 +2,9 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
+import { FeedbackBanner, type FeedbackState } from "@/components/ui/feedback-banner";
+import { DownloadIcon, FileTextIcon, PrinterIcon, UploadIcon } from "@/components/ui/icons";
+import { StatusBadge } from "@/components/ui/status-badge";
 import { sha256Hex } from "@/lib/offline/sync-queue";
 
 type ProjectRow = { id: string; code: string; name: string; status: string };
@@ -67,7 +70,7 @@ export function OperationsPanel({
 }: OperationsPanelProps) {
   const router = useRouter();
   const [busyKey, setBusyKey] = useState<string | null>(null);
-  const [feedback, setFeedback] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
+  const [feedback, setFeedback] = useState<FeedbackState>(null);
 
   // Batch print selection
   const [selectedDocIds, setSelectedDocIds] = useState<Record<string, boolean>>({});
@@ -367,11 +370,7 @@ export function OperationsPanel({
 
   return (
     <div className="admin-section">
-      {feedback ? (
-        <p className={feedback.kind === "ok" ? "auth-success" : "auth-error"} role="status">
-          {feedback.text}
-        </p>
-      ) : null}
+      <FeedbackBanner feedback={feedback} onDismiss={() => setFeedback(null)} />
 
       <section className="admin-panel" aria-labelledby="ops-docs-heading">
         <div className="admin-item-header">
@@ -382,7 +381,8 @@ export function OperationsPanel({
             disabled={busyKey !== null || Object.values(selectedDocIds).every((v) => !v)}
             onClick={handleBatchPrint}
           >
-            Cetak Batch Terpilih
+            <PrinterIcon size={15} />
+            <span>Cetak Batch Terpilih</span>
           </button>
         </div>
         <p className="rbac-meta">
@@ -390,13 +390,21 @@ export function OperationsPanel({
           versi dokumen aktif terbaru yang dapat dicetak.
         </p>
         {documents.length === 0 ? (
-          <p className="rbac-meta">Belum ada dokumen PDF yang dibuat.</p>
+          <div className="empty-state">
+            <span className="empty-state-icon" aria-hidden="true">
+              <FileTextIcon size={18} />
+            </span>
+            <p className="empty-state-title">Belum ada dokumen PDF yang dibuat</p>
+            <p className="empty-state-copy">
+              Terbitkan dokumen PDF dari unit berstatus Disetujui di halaman Inspeksi.
+            </p>
+          </div>
         ) : (
           <div className="admin-list">
             {documents.map((doc) => (
               <article key={doc.id} className="admin-item">
                 <div className="admin-item-header">
-                  <label className="admin-inline">
+                  <label className="admin-inline clickable-summary">
                     {doc.is_current ? (
                       <input
                         type="checkbox"
@@ -407,19 +415,18 @@ export function OperationsPanel({
                       />
                     ) : null}
                     <strong>
-                      {doc.document_type} v{doc.version_no} ({doc.id.slice(0, 8)}…)
+                      {doc.document_type} <span className="mono">v{doc.version_no}</span> (
+                      {doc.id.slice(0, 8)}…)
                     </strong>
                   </label>
-                  <span
-                    className={`status-badge ${
-                      doc.is_current ? "status-badge-approved" : "status-badge-disabled"
-                    }`}
-                  >
-                    {doc.is_current ? "VERSI AKTIF" : doc.status}
-                  </span>
+                  <StatusBadge
+                    status={doc.is_current ? "ACTIVE" : doc.status}
+                    label={doc.is_current ? "Versi Aktif" : undefined}
+                  />
                 </div>
                 <p className="rbac-meta">
-                  Dibuat: {new Date(doc.generated_at).toLocaleString("id-ID")} · Sesi {doc.session_id.slice(0, 8)}…
+                  Dibuat: {new Date(doc.generated_at).toLocaleString("id-ID")} · Sesi{" "}
+                  <span className="mono">{doc.session_id.slice(0, 8)}…</span>
                 </p>
                 <div className="admin-inline">
                   <button
@@ -428,7 +435,8 @@ export function OperationsPanel({
                     disabled={busyKey !== null}
                     onClick={() => handleDownloadDocument(doc.id)}
                   >
-                    Unduh PDF (60 dtk)
+                    <DownloadIcon size={15} />
+                    <span>Unduh PDF (60 dtk)</span>
                   </button>
                   {doc.is_current ? (
                     <button
@@ -437,7 +445,8 @@ export function OperationsPanel({
                       disabled={busyKey !== null}
                       onClick={() => handleSinglePrint(doc)}
                     >
-                      Catat Cetak
+                      <PrinterIcon size={15} />
+                      <span>Catat Cetak</span>
                     </button>
                   ) : null}
                 </div>
@@ -513,12 +522,13 @@ export function OperationsPanel({
               />
             </div>
             <label className="auth-button admin-btn-sm file-upload-label">
-              Pilih File Absensi &amp; Catat
+              <UploadIcon size={15} />
+              <span>Pilih File Absensi &amp; Catat</span>
               <input
                 type="file"
                 accept="image/jpeg,image/png,image/webp,application/pdf"
                 disabled={busyKey !== null}
-                style={{ display: "none" }}
+                className="is-hidden-input"
                 onChange={(e) => {
                   const file = e.target.files?.[0] ?? null;
                   void handleUploadAttendance(file);
@@ -536,10 +546,10 @@ export function OperationsPanel({
               return (
                 <article key={rec.id} className="admin-item">
                   <div className="admin-item-header">
-                    <strong>Absensi {rec.id.slice(0, 8)}…</strong>
-                    <span className="status-badge">
-                      {rec.status} · v{rec.row_version}
-                    </span>
+                    <strong>
+                      Absensi <span className="mono">{rec.id.slice(0, 8)}…</span>
+                    </strong>
+                    <StatusBadge status={rec.status} suffix={`· v${rec.row_version}`} />
                   </div>
                   {activeDoc ? (
                     <div className="admin-inline">
@@ -686,7 +696,7 @@ export function OperationsPanel({
                 )}
 
                 <details>
-                  <summary className="rbac-meta" style={{ cursor: "pointer" }}>
+                  <summary className="rbac-meta clickable-summary">
                     Lihat detail data laporan
                   </summary>
                   <pre className="json-pre">
@@ -702,7 +712,7 @@ export function OperationsPanel({
       <section className="admin-panel" aria-labelledby="ops-audit-heading">
         <div className="admin-item-header">
           <h2 id="ops-audit-heading">Riwayat Audit Aktivitas</h2>
-          <span className="status-badge status-badge-pending">MODE BACA SAJA</span>
+          <StatusBadge status="INFO" tone="info" label="Mode Baca Saja" />
         </div>
         <div className="admin-inline">
           <input
@@ -736,7 +746,7 @@ export function OperationsPanel({
               <article key={String(row.id ?? idx)} className="admin-item">
                 <div className="admin-item-header">
                   <strong>{String(row.event_type ?? "audit.event")}</strong>
-                  <span className="status-badge">{String(row.outcome ?? "OK")}</span>
+                  <StatusBadge status={String(row.outcome ?? "READY")} />
                 </div>
                 <p className="rbac-meta">
                   Entity: {String(row.entity_type ?? "-")} · {String(row.occurred_at ?? row.created_at ?? "")}

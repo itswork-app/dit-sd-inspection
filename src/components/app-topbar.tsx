@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { signOutAction } from "@/app/auth/actions";
 import {
@@ -9,6 +9,20 @@ import {
   type AppNavPath,
   type CanonicalRoleCode
 } from "@/lib/auth/roles";
+import {
+  BellIcon,
+  BriefcaseIcon,
+  ClipboardCheckIcon,
+  DashboardIcon,
+  FileTextIcon,
+  LogOutIcon,
+  ShieldCheckIcon,
+  UserIcon,
+  UsersIcon,
+  WifiIcon,
+  WifiOffIcon
+} from "./ui/icons";
+import { ThemeToggle } from "./ui/theme-toggle";
 
 type AppTopbarProps = {
   subtitle: string;
@@ -17,13 +31,48 @@ type AppTopbarProps = {
   activeRoles?: CanonicalRoleCode[];
 };
 
-const ALL_NAV_ITEMS: Array<{ href: AppNavPath; label: string }> = [
-  { href: "/dashboard", label: "Dashboard" },
-  { href: "/workspace", label: "Workspace" },
-  { href: "/inspections", label: "Inspeksi" },
-  { href: "/operations", label: "Dokumen & Laporan" },
-  { href: "/notifications", label: "Notifikasi" },
-  { href: "/admin/accounts", label: "Kelola Akun" }
+const ALL_NAV_ITEMS: Array<{
+  href: AppNavPath;
+  label: string;
+  mobileLabel: string;
+  icon: ReactNode;
+}> = [
+  {
+    href: "/dashboard",
+    label: "Dashboard",
+    mobileLabel: "Beranda",
+    icon: <DashboardIcon size={16} />
+  },
+  {
+    href: "/workspace",
+    label: "Workspace",
+    mobileLabel: "Proyek",
+    icon: <BriefcaseIcon size={16} />
+  },
+  {
+    href: "/inspections",
+    label: "Inspeksi",
+    mobileLabel: "Inspeksi",
+    icon: <ClipboardCheckIcon size={16} />
+  },
+  {
+    href: "/operations",
+    label: "Dokumen & Laporan",
+    mobileLabel: "Dokumen",
+    icon: <FileTextIcon size={16} />
+  },
+  {
+    href: "/notifications",
+    label: "Notifikasi",
+    mobileLabel: "Notifikasi",
+    icon: <BellIcon size={16} />
+  },
+  {
+    href: "/admin/accounts",
+    label: "Kelola Akun",
+    mobileLabel: "Akun Admin",
+    icon: <UsersIcon size={16} />
+  }
 ];
 
 export function AppTopbar({
@@ -45,9 +94,7 @@ export function AppTopbar({
     };
   }, []);
 
-  const allowedSet = activeRoles
-    ? new Set<AppNavPath>(getAllowedNavPaths(activeRoles))
-    : null;
+  const allowedSet = activeRoles ? new Set<AppNavPath>(getAllowedNavPaths(activeRoles)) : null;
 
   const navItems = ALL_NAV_ITEMS.filter((item) => {
     if (allowedSet) {
@@ -68,43 +115,82 @@ export function AppTopbar({
       : null;
 
   return (
-    <header className="topbar topbar-wrap">
-      <Link className="brand" href="/dashboard" aria-label="Dit. SD Inspection dashboard">
-        <span className="brand-mark">SD</span>
-        <span>
-          <strong>Dit. SD Inspection</strong>
-          <small>{subtitle}</small>
-        </span>
-      </Link>
+    <>
+      <header className="app-header">
+        <div className="app-header-inner">
+          <Link className="brand" href="/dashboard" aria-label="Dit. SD Inspection dashboard">
+            <span className="brand-mark">
+              <ShieldCheckIcon size={20} />
+            </span>
+            <span>
+              <strong>Dit. SD Inspection</strong>
+              <small>{subtitle}</small>
+            </span>
+          </Link>
 
-      <nav className="admin-inline" aria-label="Navigasi operasional">
-        {roleBadgeLabel ? (
-          <span className="status-badge status-badge-approved">{roleBadgeLabel}</span>
-        ) : null}
-        <span
-          className={`status-badge ${online ? "status-badge-approved" : "status-badge-pending"}`}
-          title={online ? "Terhubung ke server" : "Mode offline — perubahan disimpan ke antrean lokal"}
-        >
-          {online ? "ONLINE" : "OFFLINE"}
-        </span>
-        {navItems.map((item) => (
+          <nav className="topbar-nav desktop-nav-links" aria-label="Navigasi operasional">
+            {navItems.map((item) => (
+              <Link
+                key={item.href}
+                className={`nav-pill ${activePath === item.href ? "nav-pill-active" : ""}`}
+                href={item.href}
+              >
+                {item.icon}
+                <span>{item.label}</span>
+              </Link>
+            ))}
+          </nav>
+
+          <div className="topbar-utilities">
+            {roleBadgeLabel ? (
+              <span className="status-badge status-badge-info">{roleBadgeLabel}</span>
+            ) : null}
+            <span
+              className={`status-badge ${online ? "status-badge-approved" : "status-badge-pending"}`}
+              title={
+                online
+                  ? "Terhubung ke server"
+                  : "Mode offline — perubahan disimpan ke antrean lokal"
+              }
+            >
+              <span className="status-badge-icon" aria-hidden="true">
+                {online ? <WifiIcon size={12} /> : <WifiOffIcon size={12} />}
+              </span>
+              <span>{online ? "Online" : "Offline"}</span>
+            </span>
+            <ThemeToggle />
+            <Link className="nav-pill" href="/auth/pending" title="Status Akun">
+              <UserIcon size={15} />
+              <span>Akun</span>
+            </Link>
+            <form action={signOutAction}>
+              <button
+                className="auth-button auth-button-secondary admin-btn-sm"
+                type="submit"
+                title="Keluar dari sesi"
+              >
+                <LogOutIcon size={15} />
+                <span>Keluar</span>
+              </button>
+            </form>
+          </div>
+        </div>
+      </header>
+
+      <nav className="mobile-bottom-nav" aria-label="Navigasi cepat seluler">
+        {navItems.slice(0, 5).map((item) => (
           <Link
             key={item.href}
-            className={`auth-link nav-pill ${activePath === item.href ? "nav-pill-active" : ""}`}
             href={item.href}
+            className={`mobile-bottom-nav-item ${
+              activePath === item.href ? "mobile-bottom-nav-active" : ""
+            }`}
           >
-            {item.label}
+            {item.icon}
+            <span>{item.mobileLabel}</span>
           </Link>
         ))}
-        <Link className="auth-link nav-pill" href="/auth/pending">
-          Akun
-        </Link>
-        <form action={signOutAction}>
-          <button className="auth-button auth-button-secondary admin-btn-sm" type="submit">
-            Keluar
-          </button>
-        </form>
       </nav>
-    </header>
+    </>
   );
 }

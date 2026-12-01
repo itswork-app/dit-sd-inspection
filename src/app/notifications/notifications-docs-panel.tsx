@@ -2,6 +2,9 @@
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
+import { FeedbackBanner, type FeedbackState } from "@/components/ui/feedback-banner";
+import { BellIcon, CheckCircleIcon, DownloadIcon, FileTextIcon, PrinterIcon } from "@/components/ui/icons";
+import { StatusBadge } from "@/components/ui/status-badge";
 
 type NotificationItem = {
   id: string;
@@ -33,7 +36,7 @@ export function NotificationsAndDocsPanel({
 }: NotificationsAndDocsPanelProps) {
   const router = useRouter();
   const [busyId, setBusyId] = useState<string | null>(null);
-  const [feedback, setFeedback] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
+  const [feedback, setFeedback] = useState<FeedbackState>(null);
 
   async function handleMarkRead(notificationId: string) {
     if (busyId) return;
@@ -114,7 +117,10 @@ export function NotificationsAndDocsPanel({
         return;
       }
       window.open(payload.signed_download_url, "_blank", "noopener,noreferrer");
-      setFeedback({ kind: "ok", text: "Tautan unduh PDF aman (berlaku 60 detik) telah diterbitkan." });
+      setFeedback({
+        kind: "ok",
+        text: "Tautan unduh PDF aman (berlaku 60 detik) telah diterbitkan."
+      });
     } catch {
       setFeedback({ kind: "err", text: "Koneksi server terputus." });
     } finally {
@@ -124,33 +130,37 @@ export function NotificationsAndDocsPanel({
 
   return (
     <div className="admin-section">
-      {feedback ? (
-        <p className={feedback.kind === "ok" ? "auth-success" : "auth-error"} role="status">
-          {feedback.text}
-        </p>
-      ) : null}
+      <FeedbackBanner feedback={feedback} onDismiss={() => setFeedback(null)} />
 
       <div className="admin-grid">
         <section className="admin-panel" aria-labelledby="inbox-heading">
-          <h2 id="inbox-heading">Notifikasi Dalam Aplikasi ({notifications.length})</h2>
+          <div className="admin-item-header">
+            <h2 id="inbox-heading">Notifikasi Dalam Aplikasi ({notifications.length})</h2>
+          </div>
           <p className="rbac-meta">
-            Notifikasi dapat ditandai sudah dibaca satu kali dan tetap tersimpan sebagai riwayat operasional.
+            Notifikasi dapat ditandai sudah dibaca satu kali dan tetap tersimpan sebagai riwayat
+            operasional.
           </p>
           {notifications.length === 0 ? (
-            <p className="rbac-meta">Kotak masuk notifikasi Anda masih kosong.</p>
+            <div className="empty-state">
+              <span className="empty-state-icon" aria-hidden="true">
+                <BellIcon size={18} />
+              </span>
+              <p className="empty-state-title">Kotak masuk notifikasi kosong</p>
+              <p className="empty-state-copy">
+                Pemberitahuan perubahan status inspeksi, klaim, dan dokumen akan tampil di sini.
+              </p>
+            </div>
           ) : (
             <div className="admin-list">
               {notifications.map((n) => (
                 <article key={n.id} className="admin-item">
                   <div className="admin-item-header">
                     <strong>{n.event_type}</strong>
-                    <span
-                      className={`status-badge ${
-                        n.read_at ? "status-badge-approved" : "status-badge-pending"
-                      }`}
-                    >
-                      {n.read_at ? "DIBACA" : `BELUM DIBACA · ${n.priority}`}
-                    </span>
+                    <StatusBadge
+                      status={n.read_at ? "COMPLETED" : "PENDING"}
+                      label={n.read_at ? "Dibaca" : `Belum Dibaca · ${n.priority}`}
+                    />
                   </div>
                   <p className="rbac-meta">
                     {n.title_key} · {new Date(n.created_at).toLocaleString("id-ID")}
@@ -162,7 +172,8 @@ export function NotificationsAndDocsPanel({
                       disabled={busyId !== null}
                       onClick={() => handleMarkRead(n.id)}
                     >
-                      Tandai Sudah Dibaca
+                      <CheckCircleIcon size={15} />
+                      <span>Tandai Sudah Dibaca</span>
                     </button>
                   ) : null}
                 </article>
@@ -172,28 +183,36 @@ export function NotificationsAndDocsPanel({
         </section>
 
         <section className="admin-panel" aria-labelledby="docs-heading">
-          <h2 id="docs-heading">Dokumen Disetujui &amp; Cetak ({documents.length})</h2>
+          <div className="admin-item-header">
+            <h2 id="docs-heading">Dokumen Disetujui &amp; Cetak ({documents.length})</h2>
+          </div>
           <p className="rbac-meta">
             Hanya versi dokumen aktif terbaru yang dapat dicetak; versi terdahulu tetap tersimpan
             sebagai riwayat arsip.
           </p>
           {documents.length === 0 ? (
-            <p className="rbac-meta">Belum ada dokumen PDF/Berita Acara dalam cakupan akses Anda.</p>
+            <div className="empty-state">
+              <span className="empty-state-icon" aria-hidden="true">
+                <FileTextIcon size={18} />
+              </span>
+              <p className="empty-state-title">Belum ada dokumen terbit</p>
+              <p className="empty-state-copy">
+                Dokumen PDF Berita Acara yang dibuat dari unit berstatus Disetujui akan tampil di
+                sini.
+              </p>
+            </div>
           ) : (
             <div className="admin-list">
               {documents.map((doc) => (
                 <article key={doc.id} className="admin-item">
                   <div className="admin-item-header">
                     <strong>
-                      {doc.document_type} v{doc.version_no}
+                      {doc.document_type} <span className="mono">v{doc.version_no}</span>
                     </strong>
-                    <span
-                      className={`status-badge ${
-                        doc.is_current ? "status-badge-approved" : "status-badge-disabled"
-                      }`}
-                    >
-                      {doc.is_current ? "VERSI AKTIF" : doc.status}
-                    </span>
+                    <StatusBadge
+                      status={doc.is_current ? "ACTIVE" : doc.status}
+                      label={doc.is_current ? "Versi Aktif" : undefined}
+                    />
                   </div>
                   <p className="rbac-meta">
                     Dibuat: {new Date(doc.generated_at).toLocaleString("id-ID")}
@@ -205,7 +224,8 @@ export function NotificationsAndDocsPanel({
                       disabled={busyId !== null}
                       onClick={() => handleDownloadPdf(doc.id)}
                     >
-                      Unduh PDF (60 dtk)
+                      <DownloadIcon size={15} />
+                      <span>Unduh PDF (60 dtk)</span>
                     </button>
                     {doc.is_current ? (
                       <button
@@ -214,7 +234,8 @@ export function NotificationsAndDocsPanel({
                         disabled={busyId !== null}
                         onClick={() => handleRecordPrint(doc)}
                       >
-                        Catat Cetak
+                        <PrinterIcon size={15} />
+                        <span>Catat Cetak</span>
                       </button>
                     ) : null}
                   </div>
