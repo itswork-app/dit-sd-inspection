@@ -1,12 +1,12 @@
 # Documentation Gap Audit — Gate Implementation Readiness
 
 **Document ID:** DGA-001  
-**Version:** 2.8.0
+**Version:** 2.9.0
 **Audit date:** 2026-12-01  
-**Branch reviewed:** `main` (`799232deb743e192039ee52063e1e2b64e218152`, post-PR #56)  
-**Reviewed baseline HEAD:** `799232deb743e192039ee52063e1e2b64e218152`  
+**Branch reviewed:** `main` (`e8ddec4c664aa6a121fbc6ee0f02072f68a70b74` + Migration `#17` `PO-2026-12-01-*`)  
+**Reviewed baseline HEAD:** `e8ddec4c664aa6a121fbc6ee0f02072f68a70b74`  
 **Authority:** Master Implementation Blueprint MIB-001  
-**Status:** `G9-F1` + `G9-TECH` FROZEN; `G10` FULL-SYSTEM SYNTHETIC IMPLEMENTATION (`I1→I5`) ACTIVE/IMPLEMENTED; `G11` PARTIAL (`DGA-B15` ACTIVE RULESET CLOSED; STAGING-TO-LOCAL RESTORE, STAGING HTTP PROBE, 10/10 LOCAL SUITES PASS; REAL-DEVICE UAT & PO SLO APPROVAL OPEN); `G12` NOT VERIFIED / BLOCKED  
+**Status:** `G9-F1` + `G9-TECH` FROZEN; `G10` FULL-SYSTEM SYNTHETIC IMPLEMENTATION (`I1→I5`) ACTIVE/IMPLEMENTED; `G11` PARTIAL (`DGA-B15` ACTIVE RULESET CLOSED; `PO-2026-12-01-*` POLICIES & `SES-001` MIGRATION `#17` APPLIED; ANDROID UAT & STAGING 100-USER UPLOAD TEST PENDING IN `G12-PKT-001`); `G12` NOT VERIFIED / BLOCKED  
 **Product Owner authorization:** CONDITIONAL IMPLEMENTATION AUTHORIZATION RECEIVED (2026-11-24); PO RESPONSIBILITY CLARIFICATION (2026-11-25); FINAL PO SEMANTIC DECISIONS & `PO-2026-11-27-G9-TECH-G10-SYNTHETIC-001` FREEZE/ACTIVATION SIGN-OFF (2026-11-27)
 **G10 implementation status:** `G10-F1` ACTIVE (2026-11-25); `G10` FULL-SYSTEM SYNTHETIC IMPLEMENTATION ACTIVE (2026-11-27; local `I1→I5` slices & local `G11` verification passed on isolated synthetic stack)
 
@@ -1410,3 +1410,18 @@ Executed on branch `chore/g11-blocker-closure-and-audit-sync` against baseline `
    - Executed and passed **all 10 local verification suites** + `npm run check` (`19` Vitest / `109` tests, `5` Node migration tests, `16` migrations, `eslint`, `tsc --noEmit`, `next build`): `verify-i1-i2-db.sql`, `verify-i2-i3-core-domain-db.sql`, `verify-i3-i4-inspection-sync-db.sql`, `verify-i4-i5-docs-print-notif-db.sql`, `verify-g11-concurrency.mjs`, `verify-g11-http-e2e.mjs`, `verify-g11-storage-pdf-e2e.mjs`, `verify-g11-backup-restore-drill.mjs`, `verify-g11-load-benchmark.mjs`, `verify-ui-playwright.mjs` (6/6 roles including mobile `412x915` Inspector flow).
 
 **Remaining Open / External Gates (`G12` & PO/Device UAT):** `DGA-B01..B05` (official IFP/SB source ownership, institutional BA authority, `T-10` privacy/retention, `T-12` provider ownership/billing/custodians), `DGA-B07` (`WP-04` physical Android Chrome real-device offline UAT), `WP-05` PO ratification of numeric SLOs + authenticated 100-user staging upload test, and `CMD-044` / external `CMD-053` providers remain **OPEN / BLOCKED**.
+
+---
+
+## 28. Product Owner `/grill-me` Policy Closures, `SES-001` Migration #17 & `G12-PKT-001` — 2026-12-01
+
+Recorded on branch `feat/po-decisions-ses001-and-g12-packet` from baseline `main` `e8ddec4c664aa6a121fbc6ee0f02072f68a70b74`:
+
+1. **Five PO Policy Approvals in `DECISION-REGISTER.md`:**
+   - `PO-2026-12-01-SLO-001` (`WP-05` / `DGA-B08`): Ratified numeric Phase-1 SLOs (`Read p95 <= 1000 ms`, `T-18 Write p95 <= 1200 ms`, `Upload p95 <= 5000 ms` on 4G, `0%` error on 100-user burst, `07.00–21.00 WIB`).
+   - `PO-2026-12-01-NOTIF-PHASE1-001` (`CMD-053` / `INT-NOTIF-001`): Confirmed Phase 1 uses in-app notifications only; email/push adapters deferred to Phase 2 pending vendor & `T-10`/`T-12`.
+   - `PO-2026-12-01-SES-REOPEN-001` (`SES-001` / `TC-SESSION-008`): Enforced via immutable SQL Migration `#17` (`20261201100000_i3_ses001_block_new_attempt_on_reopened_session.sql`) on `cmd_claim_unit_v1`, blocking new unit claims in reopened `CLOSED` sessions (`SESSION_REOPEN_NEW_ATTEMPT_BLOCKED`, HTTP `409` in `src/lib/api/command-primitives.ts`) while permitting claims on existing non-terminal inspections.
+   - `PO-2026-12-01-UAT-MATRIX-001` (`WP-04` / `DGA-B07` / `T-11`): Fixed Android 11+ (`RAM >= 4 GB`, Chrome stable) + Desktop Chrome/Edge and 6 mandatory UAT scenarios.
+   - `PO-2026-12-01-QA-RISK-001` (`WP-06`): Approved risk-based disposition separating critical Phase-1 cases from deferred out-of-Phase-1 items (`CMD-044`, external `CMD-053`, `CMD-045..048`, iOS/tablet) in `QA-TRACE-001` v1.2.0 (`53 / 558` verified PASS).
+2. **Ready-to-Execute Physical UAT & `G12` Sign-Off Packet (`G12-PKT-001` v1.0.0):** Created [G12-PO-INSTITUTIONAL-SIGNOFF-AND-UAT-PACKET.md](G12-PO-INSTITUTIONAL-SIGNOFF-AND-UAT-PACKET.md) and indexed in `DOC-MAP-001` v1.3.4 (`106` controlled docs).
+3. **Remaining External & Execution Gates (`G12`):** Physical Android Chrome execution (`WP-04`), authenticated 100-user staging upload test (`WP-05`), and formal institutional/provider sign-off for `DGA-B01..B06` (`T-01`, `T-02`, `T-10`, `T-12`) remain strictly **OPEN / BLOCKED** awaiting execution and signed evidence in `G12-PKT-001`.

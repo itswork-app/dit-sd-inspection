@@ -153,4 +153,9 @@ describe("executeProtectedCommand", () => {
     expect(json.status).toBe("STALE_VERSION");
     expect(json.requestId).toBeTruthy();
   });
+
+  it("maps SESSION_REOPEN_NEW_ATTEMPT_BLOCKED (PO-2026-12-01-SES-REOPEN-001) to HTTP 409", async () => {
+    const { mapCommandStatusToHttp } = await import("./command");
+    expect(mapCommandStatusToHttp("SESSION_REOPEN_NEW_ATTEMPT_BLOCKED")).toBe(409);
+  });
 });

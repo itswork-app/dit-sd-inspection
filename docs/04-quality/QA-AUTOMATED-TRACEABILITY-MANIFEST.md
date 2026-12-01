@@ -1,15 +1,15 @@
 # QA Automated Traceability Manifest
 
 **Document ID:** QA-TRACE-001  
-**Version:** 1.1.0  
+**Version:** 1.2.0  
 **Date:** 2026-12-01  
-**Baseline:** `main` (`799232d` + G11 blocker-closure re-verification)  
-**Authority:** [G11-ECP-001](../00-project-charter/G11-EVIDENCE-CLOSURE-PLAN.md) (`WP-06` §7.1); [DGA-001](../00-project-charter/DOCUMENTATION-GAP-AUDIT-GATE-READINESS.md); [TEST-CASE-CATALOG-AND-UAT.md](TEST-CASE-CATALOG-AND-UAT.md)  
-**Status:** PARTIAL — maps **52** explicitly verified catalogue IDs (**42** directly source-tagged `[TC-*]` assertions plus **10** explicit PostgreSQL/schema/E2E assertions) while keeping all remaining **506** unmapped cases in the 558-ID catalogue strictly `PLANNED / NOT EXECUTED` or `EXTERNAL / BLOCKED`.
+**Baseline:** `main` (`e8ddec4` + Migration #17 `PO-2026-12-01-SES-REOPEN-001`)  
+**Authority:** [G11-ECP-001](../00-project-charter/G11-EVIDENCE-CLOSURE-PLAN.md) (`WP-06` §7.1); [DGA-001](../00-project-charter/DOCUMENTATION-GAP-AUDIT-GATE-READINESS.md); [TEST-CASE-CATALOG-AND-UAT.md](TEST-CASE-CATALOG-AND-UAT.md); [DECISION-REGISTER.md](../00-project-charter/DECISION-REGISTER.md) (`PO-2026-12-01-QA-RISK-001`)  
+**Status:** PARTIAL (RISK-BASED PHASE-1 DISPOSITION APPROVED) — maps **53** explicitly verified catalogue IDs (**43** directly source-tagged `[TC-*]` assertions plus **10** explicit PostgreSQL/schema/E2E assertions) while separating the remaining **505** IDs into active Phase-1 backlog (`PLANNED / NOT EXECUTED`) vs PO-approved `DEFERRED / NOT APPLICABLE` Phase-2/external items (`PO-2026-12-01-QA-RISK-001`).
 
 ## 1. Security & Integrity Static Scans (2026-12-01)
 
-Executed on workspace branch `chore/g11-blocker-closure-and-audit-sync` (base `799232d`):
+Executed on workspace branch `feat/po-decisions-ses001-and-g12-packet` (base `e8ddec4`):
 
 | Check | Scope | Command / Method | Observed Result |
 |---|---|---|---|
@@ -17,7 +17,7 @@ Executed on workspace branch `chore/g11-blocker-closure-and-audit-sync` (base `7
 | Tracked secrets / credentials scan | `git ls-files` | Pattern check `.env`, `.pem`, `.key`, `credentials`, `secret` | `0` secret files (`.env.example` template only) |
 | Server runtime `service_role` exclusion | `src/` application runtime | `grep -rnE "service_role\|SERVICE_ROLE_KEY\|sb_secret_" src/` | `ZERO_SERVICE_ROLE_IN_SRC` (`0` matches) |
 
-## 2. Mapped Automated Assertions → Catalogue IDs (`WP-06` Subset — 52/558)
+## 2. Mapped Automated Assertions → Catalogue IDs (`WP-06` Subset — 53/558)
 
 Every mapping below links a catalogue ID in `TEST-CASE-CATALOG-AND-UAT.md` to concrete executable assertions in repository test/verification files. Only cases actually verified by those assertions are listed; no bulk status promotion is claimed.
 
@@ -75,9 +75,17 @@ Every mapping below links a catalogue ID in `TEST-CASE-CATALOG-AND-UAT.md` to co
 | `TC-SESSION-001` | `scripts/verify-i2-i3-core-domain-db.sql` (`[TC-SESSION-001]`) | Project/session close blocked while open sessions/work exist and succeeds after closure gates pass | Local PostgreSQL | PASS (synthetic) |
 | `TC-SESSION-002` | `scripts/verify-i2-i3-core-domain-db.sql` (`[TC-SESSION-002]`) | Project/session close returns `CLOSURE_BLOCKED` without partial state mutation while active children remain | Local PostgreSQL | PASS (synthetic) |
 | `TC-SESSION-003` | `scripts/verify-i3-i4-inspection-sync-db.sql` (`[TC-SESSION-003]`) | `CMD-055`/`056` packed-unit abort yields terminal `ABORTED`, retains history, and allows fresh unit attempt if authorized | Local PostgreSQL | PASS (synthetic) |
+| `TC-SESSION-008` | `scripts/verify-i3-i4-inspection-sync-db.sql` (`[TC-SESSION-008]`); `src/lib/api/command.test.ts`; Migration #17 (`cmd_claim_unit_v1`) | Privilegedly reopened `CLOSED` session (`PO-2026-12-01-SES-REOPEN-001`) rejects new unit attempts (`SESSION_REOPEN_NEW_ATTEMPT_BLOCKED`, HTTP `409`) while allowing claim on existing non-terminal `REOPENED` inspection | Vitest + Local PostgreSQL | PASS (synthetic) |
 
-## 3. Explicit Exclusion & Remaining Backlog (`506 / 558` Catalogue IDs Unmapped)
+## 3. PO Risk-Based QA Disposition & Remaining Backlog (`505 / 558` Under `PO-2026-12-01-QA-RISK-001`)
 
-- **`PLANNED / NOT EXECUTED`:** All remaining catalogue IDs not explicitly row-mapped in §2 (`506` IDs, including real-device Android Chrome UAT `TC-OFF-001/005/006`, full `TC-LOAD-001..003` authenticated staging 100-user upload test pending PO SLO approval, `TC-NOTIF-*`, `TC-CMD-018-010/012/014`, `TC-RLS-024-*`, `TC-FN-SEC-025-*`, `TC-EXEC-MODEL-027-*`).
-- **`EXTERNAL / BLOCKED`:** `TC-EVD-006..010` (`T-10` institutional policy), `TC-AUDIT-EXPORT-*` (`CMD-044`), external `TC-NOTIF-*` email/push callbacks (`T-12`), `TC-CMD-045-048-*` (external control planes), and institutional source authority for `DGA-B01`/`B02`.
-- **`WP-06` gate status:** Remains **PARTIAL** until remaining in-scope catalogue cases receive executed case-level evidence or owned `NOT APPLICABLE` / `DEFERRED` dispositions.
+- **Out-of-Phase-1 `DEFERRED / NOT APPLICABLE` (PO Approved `PO-2026-12-01-QA-RISK-001` & `PO-2026-12-01-NOTIF-PHASE1-001`):**
+  - `TC-AUDIT-EXPORT-001..007` (`CMD-044` audit export gated OFF until written `T-10` institutional policy; compensating control: append-only `audit_events` + `CMD-043` scoped UI/API read).
+  - External `TC-NOTIF-*` email/Web Push dispatch & `INT-NOTIF-001` webhook callbacks (in-app notifications only in Phase 1; external adapters gated OFF).
+  - `TC-CMD-045-048-*` external institutional/provider control planes (excluded from application scope per `CMD-045–048` Control-Plane Resolution).
+  - Unsupported device/browser scenarios (`iOS` mobile Safari, unvalidated tablets; excluded under `T-11` / `PO-2026-12-01-UAT-MATRIX-001`).
+- **Required Phase-1 `PLANNED / NOT EXECUTED` Backlog (Still Mandatory Before `G12`):**
+  - `WP-04` Physical Android Chrome UAT (`G12-PKT-001` Bagian 1, covering `TC-OFF-001/005/006`, real camera QR/OCR, 10-photo + 3-point SN sync, offline/conflict recovery).
+  - `WP-05` Authenticated 100-user mixed/upload staging load test against `PO-2026-12-01-SLO-001` (`TC-LOAD-001..003`).
+  - Remaining Phase-1 security, RLS, permission-matrix, notification-policy, and institutional acceptance cases (`DGA-B01..B06`, `T-10`, `T-12` in [G12-PKT-001](../00-project-charter/G12-PO-INSTITUTIONAL-SIGNOFF-AND-UAT-PACKET.md)).
+- **`WP-06` gate status:** Remains **PARTIAL** until mandatory Phase-1 UAT (`WP-04`), staging load (`WP-05`), and remaining Phase-1 critical traceability rows are completed.

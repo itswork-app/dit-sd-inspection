@@ -646,6 +646,11 @@ async function main() {
       buffer: SYNTHETIC_MP4_BYTES
     });
     await page.getByText("Bukti berhasil diunggah & terverifikasi").waitFor({ state: "visible", timeout: 20000 });
+    await inspCard
+      .locator(".evidence-slot-card")
+      .filter({ hasText: "EVD_DEFECT" })
+      .getByText("1 Tersimpan")
+      .waitFor({ state: "visible", timeout: 15000 });
 
     // Submit inspection -> transitions to SUBMITTED (displayed as "Menunggu Review")
     await inspCard.getByRole("button", { name: "Kirim untuk Review" }).click();
