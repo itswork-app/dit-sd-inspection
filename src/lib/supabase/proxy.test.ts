@@ -79,4 +79,41 @@ describe("updateSession", () => {
 
     expect(response.status).toBe(200);
   });
+
+  it("redirects GET /?code= to /auth/callback without calling updateSession", async () => {
+    const incoming = new NextRequest("http://localhost:3000/?code=test-oauth-code&extra=ignored");
+    const response = await rootProxy(incoming);
+    const requestId = incoming.headers.get("x-request-id");
+
+    expect(response.status).toBe(307);
+    expect(response.headers.get("location")).toBe("http://localhost:3000/auth/callback?code=test-oauth-code");
+    expect(response.headers.get("cache-control")).toBe("no-store");
+    expect(response.headers.get("referrer-policy")).toBe("no-referrer");
+    expect(response.headers.get("X-Request-Id")).toBe(requestId);
+    expect(createServerClient).not.toHaveBeenCalled();
+  });
+
+  it("redirects GET /?error= to /login?error=oauth_callback without leaking provider details", async () => {
+    const incoming = new NextRequest(
+      "http://localhost:3000/?error=access_denied&error_description=secret-provider-detail"
+    );
+    const response = await rootProxy(incoming);
+    const requestId = incoming.headers.get("x-request-id");
+
+    expect(response.status).toBe(307);
+    expect(response.headers.get("location")).toBe("http://localhost:3000/login?error=oauth_callback");
+    expect(response.headers.get("cache-control")).toBe("no-store");
+    expect(response.headers.get("referrer-policy")).toBe("no-referrer");
+    expect(response.headers.get("X-Request-Id")).toBe(requestId);
+    expect(createServerClient).not.toHaveBeenCalled();
+  });
+
+  it("does not intercept ?code= or ?error= on non-root paths", async () => {
+    const codeResponse = await rootProxy(new NextRequest("http://localhost:3000/dashboard?code=foo"));
+    const errorResponse = await rootProxy(new NextRequest("http://localhost:3000/login?error=oauth_callback"));
+
+    expect(codeResponse.status).toBe(200);
+    expect(errorResponse.status).toBe(200);
+    expect(createServerClient).toHaveBeenCalledTimes(2);
+  });
 });
