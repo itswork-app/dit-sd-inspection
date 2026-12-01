@@ -352,8 +352,45 @@ async function main() {
     await unauthPage.goto(`${APP_URL}/`, { waitUntil: "networkidle" });
     assertNoForbiddenCodes("/", await unauthPage.locator("body").innerText());
 
+    // Verify Light theme default + Dark theme toggle + zero horizontal overflow
+    const initialTheme = await unauthPage.evaluate(() => document.documentElement.dataset.theme);
+    assert.equal(initialTheme, "light", `Expected default theme to be light, got ${initialTheme}`);
+    await unauthPage.getByRole("button", { name: "Ganti ke mode gelap" }).click();
+    assert.equal(
+      await unauthPage.evaluate(() => document.documentElement.dataset.theme),
+      "dark",
+      "Expected theme toggle to switch to dark"
+    );
+    await unauthPage.getByRole("button", { name: "Ganti ke mode terang" }).click();
+    assert.equal(
+      await unauthPage.evaluate(() => document.documentElement.dataset.theme),
+      "light",
+      "Expected theme toggle to switch back to light"
+    );
+    const desktopOverflow = await unauthPage.evaluate(
+      () => document.documentElement.scrollWidth > window.innerWidth + 1
+    );
+    assert.equal(desktopOverflow, false, "Expected zero horizontal overflow on desktop /");
+
+    await unauthPage.setViewportSize({ width: 390, height: 844 });
+    const mobilePublicOverflow = await unauthPage.evaluate(
+      () => document.documentElement.scrollWidth > window.innerWidth + 1
+    );
+    assert.equal(mobilePublicOverflow, false, "Expected zero horizontal overflow on mobile /");
+
     await unauthPage.goto(`${APP_URL}/login`, { waitUntil: "networkidle" });
     assertNoForbiddenCodes("/login", await unauthPage.locator("body").innerText());
+    await unauthPage.getByRole("button", { name: "Lanjutkan dengan Google" }).waitFor({ state: "visible" });
+
+    // Verify PR #52 root OAuth fallback: GET /?code=... routes through /auth/callback -> /login?error=oauth_callback
+    await unauthPage.goto(`${APP_URL}/?code=synthetic-invalid-code`, { waitUntil: "networkidle" });
+    assert.ok(
+      unauthPage.url().includes("/login?error=oauth_callback"),
+      `Expected /?code= fallback to land on /login?error=oauth_callback, got ${unauthPage.url()}`
+    );
+    await unauthPage
+      .getByText("Login Google belum berhasil diselesaikan")
+      .waitFor({ state: "visible" });
 
     await unauthPage.goto(`${APP_URL}/dashboard`, { waitUntil: "networkidle" });
     assert.ok(unauthPage.url().includes("/login"), `Expected /dashboard unauth redirect to /login, got ${unauthPage.url()}`);
@@ -362,7 +399,7 @@ async function main() {
     assert.ok(unauthPage.url().includes("/login"), `Expected /inspections unauth redirect to /login, got ${unauthPage.url()}`);
     assert.equal(unauthErrors.length, 0, `Unexpected unauth pageerrors: ${unauthErrors.join("; ")}`);
     await unauthCtx.close();
-    console.log("    PASS: Public pages & unauth redirects verified clean in Chromium");
+    console.log("    PASS: Public pages, theme toggle, root OAuth fallback, mobile viewport & unauth redirects verified clean in Chromium");
 
     // 4. Super Admin check across /dashboard & operational routes
     const saCtx = await browser.newContext();
@@ -408,12 +445,23 @@ async function main() {
 
     await page.goto(`${APP_URL}/dashboard`, { waitUntil: "networkidle" });
     await page.getByRole("heading", { name: "Dashboard Inspector" }).waitFor({ state: "visible" });
+    await page.locator('nav[aria-label="Navigasi cepat seluler"]').waitFor({ state: "visible" });
+    assert.equal(
+      await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1),
+      false,
+      "Expected zero horizontal overflow on mobile /dashboard"
+    );
     assertNoForbiddenCodes("/dashboard (inspector)", await page.locator("body").innerText());
     assert.equal(await page.getByRole("link", { name: "Kelola Akun" }).count(), 0, "Inspector must not see Kelola Akun");
     assert.equal(await page.getByRole("link", { name: "Workspace" }).count(), 0, "Inspector must not see Workspace");
     assert.equal(await page.getByRole("link", { name: "Dokumen & Laporan" }).count(), 0, "Inspector must not see Dokumen & Laporan");
 
     await page.goto(`${APP_URL}/inspections`, { waitUntil: "networkidle" });
+    assert.equal(
+      await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1),
+      false,
+      "Expected zero horizontal overflow on mobile /inspections"
+    );
     assertNoForbiddenCodes("/inspections (initial)", await page.locator("body").innerText());
 
     // Verify camera QR/OCR controls exist (and Reviewer buttons do NOT)
@@ -426,32 +474,33 @@ async function main() {
     await page.getByRole("button", { name: "Cek SN & Klaim Unit" }).click();
 
     await page.getByText(`SN ${sn} diklaim`).waitFor({ state: "visible", timeout: 15000 });
-    await page.getByText(`SN ${sn} · Inspeksi`).waitFor({ state: "visible", timeout: 15000 });
+    const inspCard = page.locator("article.insp-card").filter({ hasText: `SN ${sn}` }).first();
+    await inspCard.waitFor({ state: "visible", timeout: 15000 });
 
-    // Option 1B: both checklist items must be pre-checked
-    const bodyCheckbox = page.locator('input[type="checkbox"]').nth(0);
-    const powerCheckbox = page.locator('input[type="checkbox"]').nth(1);
-    assert.equal(await bodyCheckbox.isChecked(), true, "ITEM_BODY must default to pre-checked OK");
-    assert.equal(await powerCheckbox.isChecked(), true, "ITEM_POWER must default to pre-checked OK");
+    // Option 1B: both checklist items default to OK (segmented button aria-pressed="true")
+    const passBtn = inspCard.getByRole("button", { name: /PASS \(Baik\)/ }).first();
+    const yaBtn = inspCard.getByRole("button", { name: /YA \(Baik\)/ }).first();
+    assert.equal(await passBtn.getAttribute("aria-pressed"), "true", "ITEM_BODY must default to pressed PASS");
+    assert.equal(await yaBtn.getAttribute("aria-pressed"), "true", "ITEM_POWER must default to pressed YA");
 
-    // Uncheck ITEM_BODY -> defect note input appears; submitting without note must be blocked
-    await bodyCheckbox.uncheck();
-    const defectInput = page.getByLabel("Keterangan kekurangan Fisik bodi & panel mulus");
+    // Tap "Ada Kekurangan" on ITEM_BODY -> defect note input appears; submitting without note must be blocked
+    await inspCard.getByRole("button", { name: /Ada Kekurangan/ }).first().click();
+    const defectInput = inspCard.locator(".defect-callout input").first();
     await defectInput.waitFor({ state: "visible" });
 
-    await page.getByRole("button", { name: "Kirim untuk Review" }).click();
+    await inspCard.getByRole("button", { name: "Kirim untuk Review" }).click();
     await page.getByText("wajib diisi keterangan kekurangannya sebelum Submit").waitFor({ state: "visible" });
 
     // Fill defect note + required specification field and save draft
     await defectInput.fill("Baret halus di sudut kanan frame");
-    await page.getByLabel(/Ukuran Layar/).fill("75");
-    await page.getByRole("button", { name: "Simpan Draft Online" }).click();
+    await inspCard.getByLabel(/Ukuran Layar/).fill("75");
+    await inspCard.getByRole("button", { name: "Simpan Draft Online" }).click();
     await page.getByText("Draft inspeksi tersimpan di server").waitFor({ state: "visible", timeout: 15000 });
 
-    // Option 2A: Upload synthetic valid MP4 video to EVD_DEFECT slot
-    const evidenceFileInput = page
-      .locator("label")
-      .filter({ hasText: "Unggah Bukti Foto / Video (maks. 25 MiB)" })
+    // Option 2A: Upload synthetic valid MP4 video directly to EVD_DEFECT slot card
+    const evidenceFileInput = inspCard
+      .locator(".evidence-slot-card")
+      .filter({ hasText: "EVD_DEFECT" })
       .locator('input[type="file"]');
     await evidenceFileInput.setInputFiles({
       name: "defect-clip.mp4",
@@ -460,10 +509,11 @@ async function main() {
     });
     await page.getByText("Bukti berhasil diunggah & terverifikasi").waitFor({ state: "visible", timeout: 20000 });
 
-    // Submit inspection -> transitions to SUBMITTED
-    await page.getByRole("button", { name: "Kirim untuk Review" }).click();
+    // Submit inspection -> transitions to SUBMITTED (displayed as "Menunggu Review")
+    await inspCard.getByRole("button", { name: "Kirim untuk Review" }).click();
     await page.getByText("Inspeksi berhasil disubmit (revisi baru dibuat)").waitFor({ state: "visible", timeout: 15000 });
-    await page.getByText("SUBMITTED · rev 1").waitFor({ state: "visible", timeout: 15000 });
+    await inspCard.getByText("Menunggu Review").waitFor({ state: "visible", timeout: 15000 });
+    await inspCard.getByText("· rev 1").waitFor({ state: "visible", timeout: 15000 });
     assert.equal(await page.getByRole("button", { name: "Setujui Hasil" }).count(), 0, "Inspector must not see Approve button");
 
     assertNoForbiddenCodes("/inspections (after submit)", await page.locator("body").innerText());
@@ -502,10 +552,16 @@ async function main() {
     // Open /inspections and approve the submitted unit as Reviewer (Scanner hidden, Approve visible)
     await multiPage.goto(`${APP_URL}/inspections`, { waitUntil: "networkidle" });
     assert.equal(await multiPage.getByRole("button", { name: "Scan QR / OCR Kamera" }).count(), 0, "Reviewer+Print multi-role without Inspector must not see Scanner");
-    await multiPage.getByRole("button", { name: "Setujui Hasil" }).waitFor({ state: "visible" });
-    await multiPage.getByRole("button", { name: "Setujui Hasil" }).click();
+    const multiCard = multiPage.locator("article.insp-card").filter({ hasText: `SN ${sn}` }).first();
+    await multiCard.waitFor({ state: "visible" });
+    if ((await multiCard.getAttribute("class"))?.includes("insp-card-open") !== true) {
+      await multiCard.locator(".insp-card-header").click();
+    }
+    await multiCard.getByRole("button", { name: "Setujui Hasil" }).waitFor({ state: "visible" });
+    await multiCard.getByRole("button", { name: "Setujui Hasil" }).click();
     await multiPage.getByText("Revisi inspeksi disetujui").waitFor({ state: "visible", timeout: 15000 });
-    await multiPage.getByText("APPROVED · rev 1").waitFor({ state: "visible", timeout: 15000 });
+    await multiCard.getByText("Disetujui").waitFor({ state: "visible", timeout: 15000 });
+    await multiCard.getByText("· rev 1").waitFor({ state: "visible", timeout: 15000 });
 
     // Return to /dashboard and switch to Petugas Cetak tab -> sees the newly APPROVED unit ready for PDF/print
     await multiPage.goto(`${APP_URL}/dashboard`, { waitUntil: "networkidle" });
@@ -538,7 +594,9 @@ async function main() {
     assert.equal(await printPage.getByRole("link", { name: "Workspace" }).count(), 0, "Print Officer must not see Workspace");
 
     await printPage.goto(`${APP_URL}/inspections`, { waitUntil: "networkidle" });
-    await printPage.getByText("APPROVED · rev 1").waitFor({ state: "visible" });
+    const printCard = printPage.locator("article.insp-card").filter({ hasText: `SN ${sn}` }).first();
+    await printCard.getByText("Disetujui").waitFor({ state: "visible" });
+    await printCard.getByText("· rev 1").waitFor({ state: "visible" });
     assert.equal(await printPage.getByRole("button", { name: "Scan QR / OCR Kamera" }).count(), 0, "Print Officer must not see Scanner");
     assert.equal(await printPage.getByRole("button", { name: "Setujui Hasil" }).count(), 0, "Print Officer must not see Approve button");
     assert.equal(printErrors.length, 0, `Unexpected Print Officer pageerrors: ${printErrors.join("; ")}`);
