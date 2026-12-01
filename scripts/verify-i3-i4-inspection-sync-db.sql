@@ -94,6 +94,8 @@ DECLARE
   v_unit2_id uuid;
   v_assoc2_id uuid;
   v_insp2_id uuid;
+  v_unit3_id uuid;
+  v_assoc3_id uuid;
   v_abort_id uuid;
   v_sha text := repeat('a', 64);
 BEGIN
@@ -333,6 +335,39 @@ BEGIN
   v_res := public.cmd_claim_unit_v1('s3-clm-u2n', v_unit2_id, v_assoc2_id, v_assign_id, 60);
   IF v_res->>'status' <> 'CLAIMED' OR (v_res->>'inspection_id')::uuid = v_insp2_id THEN
     RAISE EXCEPTION 'IDC-O10 NEW INSPECTION AFTER ABORT FAIL: %', v_res;
+  END IF;
+
+  -- [TC-SESSION-008] PO-2026-12-01-SES-REOPEN-001: Privilegedly reopened CLOSED session
+  -- permits re-claiming existing non-terminal inspections (v_insp_id REOPENED), while blocking
+  -- brand-new unit attempts (v_unit3_id) with SESSION_REOPEN_NEW_ATTEMPT_BLOCKED.
+  v_res := public.cmd_register_canonical_unit_v1('s3-u3-0001', v_proj_id, v_inst_id, 'SN-S3-REOPEN-NEW', '{}'::jsonb);
+  v_unit3_id := (v_res->>'unit_id')::uuid;
+  v_assoc3_id := (v_res->>'association_id')::uuid;
+
+  PERFORM set_config('request.jwt.claim.sub', '30000001-0000-4000-8000-000000000001', true);
+  v_res := public.cmd_transition_session_v1('s3-ses-cls', v_sess_id, 'CLOSE', 2, 'Close session for reopen test');
+  IF v_res->>'status' <> 'TRANSITIONED' OR v_res->>'session_status' <> 'CLOSED' THEN
+    RAISE EXCEPTION 'TC-SESSION-008 CLOSE FAIL: %', v_res;
+  END IF;
+
+  v_res := public.cmd_transition_session_v1('s3-ses-reo', v_sess_id, 'REOPEN', 3, 'Privileged reopen for existing unit correction');
+  IF v_res->>'status' <> 'TRANSITIONED' OR v_res->>'session_status' <> 'ACTIVE' THEN
+    RAISE EXCEPTION 'TC-SESSION-008 REOPEN FAIL: %', v_res;
+  END IF;
+
+  PERFORM set_config('request.jwt.claim.sub', '30000002-0000-4000-8000-000000000002', true);
+  v_res := public.cmd_claim_unit_v1('s3-clm-u3blk', v_unit3_id, v_assoc3_id, v_assign_id, 60);
+  IF v_res->>'status' <> 'SESSION_REOPEN_NEW_ATTEMPT_BLOCKED' THEN
+    RAISE EXCEPTION 'TC-SESSION-008 NEW ATTEMPT BLOCK FAIL: %', v_res;
+  END IF;
+  IF (SELECT count(*) FROM public.inspections WHERE unit_id = v_unit3_id) <> 0 THEN
+    RAISE EXCEPTION 'TC-SESSION-008 FAIL: blocked new attempt created inspection row';
+  END IF;
+
+  -- Existing non-terminal REOPENED inspection (v_insp_id) CAN still be claimed cleanly!
+  v_res := public.cmd_claim_unit_v1('s3-clm-u1reo', v_unit_id, v_assoc_id, v_assign_id, 60);
+  IF v_res->>'status' <> 'CLAIMED' OR (v_res->>'inspection_id')::uuid <> v_insp_id THEN
+    RAISE EXCEPTION 'TC-SESSION-008 EXISTING NON-TERMINAL CLAIM FAIL: %', v_res;
   END IF;
 END
 $$;
