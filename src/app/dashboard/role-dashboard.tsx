@@ -35,6 +35,27 @@ export type DashboardDocSummary = {
   generatedAt: string;
 };
 
+export type DashboardInspectorContext = {
+  activeAssignment: {
+    projectCode: string;
+    projectName: string;
+    sessionCode: string;
+    sessionStatus: string;
+    sessionStartsAt: string;
+    sessionEndsAt: string;
+    locationName: string;
+    teamName: string;
+    instrumentName: string;
+  } | null;
+  dailyTarget: {
+    targetDate: string;
+    targetQty: number;
+    actualSubmittedOrApproved: number;
+    percent: number;
+    isSessionTotalFallback: boolean;
+  } | null;
+};
+
 export type DashboardData = {
   userName: string;
   activeRoles: CanonicalRoleCode[];
@@ -60,6 +81,7 @@ export type DashboardData = {
   submittedQueue: DashboardQueueUnit[];
   approvedForPrintQueue: DashboardQueueUnit[];
   currentDocs: DashboardDocSummary[];
+  inspectorContext?: DashboardInspectorContext | null;
 };
 
 function renderRoleSection(role: CanonicalRoleCode, data: DashboardData) {
@@ -225,6 +247,10 @@ function renderRoleSection(role: CanonicalRoleCode, data: DashboardData) {
   }
 
   if (role === "inspector") {
+    const ctx = data.inspectorContext;
+    const asgn = ctx?.activeAssignment ?? null;
+    const target = ctx?.dailyTarget ?? null;
+
     return (
       <section className="admin-panel" aria-label="Dashboard Inspector">
         <div className="admin-item-header">
@@ -237,6 +263,56 @@ function renderRoleSection(role: CanonicalRoleCode, data: DashboardData) {
             <span>Scan SN &amp; Mulai Inspeksi</span>
           </Link>
         </div>
+
+        {asgn ? (
+          <div className="session-context-card" aria-label="Konteks Sesi Aktif dan Target Tim">
+            <div className="admin-item-header">
+              <div>
+                <strong>
+                  <span className="mono">{asgn.projectCode}</span> · Sesi{" "}
+                  <span className="mono">{asgn.sessionCode}</span>
+                </strong>
+                <p className="rbac-meta">
+                  Lokasi: <strong>{asgn.locationName}</strong> · Tim: <strong>{asgn.teamName}</strong>{" "}
+                  · Alat: <strong>{asgn.instrumentName}</strong>
+                </p>
+              </div>
+              <StatusBadge status={asgn.sessionStatus} />
+            </div>
+
+            {asgn.sessionStartsAt && asgn.sessionEndsAt ? (
+              <p className="rbac-meta">
+                Jadwal sesi: {new Date(asgn.sessionStartsAt).toLocaleString("id-ID")} —{" "}
+                {new Date(asgn.sessionEndsAt).toLocaleString("id-ID")}
+              </p>
+            ) : null}
+
+            {target ? (
+              <div className="admin-list">
+                <div className="admin-item-header">
+                  <span className="rbac-meta">
+                    <strong>
+                      {target.isSessionTotalFallback
+                        ? "Target Sesi Tim"
+                        : `Target Harian Tim (${target.targetDate})`}
+                      :
+                    </strong>{" "}
+                    <span className="mono">
+                      {target.actualSubmittedOrApproved} / {target.targetQty} unit ({target.percent}%)
+                    </span>
+                  </span>
+                </div>
+                <div className="progress-bar-track" aria-hidden="true">
+                  <div className="progress-bar-fill" style={{ width: `${target.percent}%` }} />
+                </div>
+              </div>
+            ) : (
+              <p className="rbac-meta">
+                Target inspeksi harian tim belum diterbitkan untuk sesi ini.
+              </p>
+            )}
+          </div>
+        ) : null}
 
         <div className="kpi-grid">
           <div className="kpi-card kpi-card-primary">

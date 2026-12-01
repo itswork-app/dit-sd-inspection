@@ -558,6 +558,10 @@ async function main() {
     await page.goto(`${APP_URL}/dashboard`, { waitUntil: "networkidle" });
     await page.getByRole("heading", { name: "Dashboard Inspector" }).waitFor({ state: "visible" });
     await page.locator('nav[aria-label="Navigasi cepat seluler"]').waitFor({ state: "visible" });
+    const dashSessionCtx = page.locator('[aria-label="Konteks Sesi Aktif dan Target Tim"]');
+    await dashSessionCtx.waitFor({ state: "visible" });
+    await dashSessionCtx.getByText("SDN Playwright 01").waitFor({ state: "visible" });
+    await dashSessionCtx.getByText("Tim Lapangan Playwright").waitFor({ state: "visible" });
     assert.equal(
       await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1),
       false,
@@ -569,6 +573,10 @@ async function main() {
     assert.equal(await page.getByRole("link", { name: "Dokumen & Laporan" }).count(), 0, "Inspector must not see Dokumen & Laporan");
 
     await page.goto(`${APP_URL}/inspections`, { waitUntil: "networkidle" });
+    const inspSessionCtx = page.locator('[aria-label="Konteks Sesi Aktif dan Target Tim"]');
+    await inspSessionCtx.waitFor({ state: "visible" });
+    await inspSessionCtx.getByText("SDN Playwright 01").waitFor({ state: "visible" });
+    await inspSessionCtx.getByText("Tim Lapangan Playwright").waitFor({ state: "visible" });
     assert.equal(
       await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth + 1),
       false,
@@ -589,6 +597,16 @@ async function main() {
     const inspCard = page.locator("article.insp-card").filter({ hasText: `SN ${sn}` }).first();
     await inspCard.waitFor({ state: "visible", timeout: 15000 });
 
+    // Verify 2-tab workflow: Dokumentasi & SN (default active) and Instrumen & Checklist
+    const docsTab = inspCard.getByRole("tab", { name: /Dokumentasi & SN/ });
+    const instrumentTab = inspCard.getByRole("tab", { name: /Instrumen & Checklist/ });
+    await docsTab.waitFor({ state: "visible" });
+    await instrumentTab.waitFor({ state: "visible" });
+    assert.equal(await docsTab.getAttribute("aria-selected"), "true", "Dokumentasi & SN tab must start selected");
+
+    await instrumentTab.click();
+    assert.equal(await instrumentTab.getAttribute("aria-selected"), "true", "Instrumen & Checklist tab must activate on click");
+
     // Option 1B: both checklist items default to OK (segmented button aria-pressed="true")
     const passBtn = inspCard.getByRole("button", { name: /PASS \(Baik\)/ }).first();
     const yaBtn = inspCard.getByRole("button", { name: /YA \(Baik\)/ }).first();
@@ -603,9 +621,17 @@ async function main() {
     await inspCard.getByRole("button", { name: "Kirim untuk Review" }).click();
     await page.getByText("wajib diisi keterangan kekurangannya sebelum Submit").waitFor({ state: "visible" });
 
-    // Fill defect note + required specification field and save draft
+    // Fill defect note + required specification field; submitting without defect evidence must be blocked and switch to Docs tab
     await defectInput.fill("Baret halus di sudut kanan frame");
-    await inspCard.getByLabel(/Ukuran Layar/).fill("75");
+    const specInput = inspCard.getByLabel(/Ukuran Layar/);
+    assert.equal(await specInput.inputValue(), "75", "Spec field should prefill expected_value 75");
+    await inspCard.getByRole("button", { name: "Kirim untuk Review" }).click();
+    await page.getByText("wajib melampirkan minimal 1 bukti foto/video terunggah sebelum Submit").waitFor({
+      state: "visible"
+    });
+    assert.equal(await docsTab.getAttribute("aria-selected"), "true", "Defect evidence guard must switch back to Dokumentasi & SN tab");
+
+    // Save draft online before/after evidence upload
     await inspCard.getByRole("button", { name: "Simpan Draft Online" }).click();
     await page.getByText("Draft inspeksi tersimpan di server").waitFor({ state: "visible", timeout: 15000 });
 
