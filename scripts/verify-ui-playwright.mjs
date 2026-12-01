@@ -38,6 +38,12 @@ const SYNTHETIC_MP4_BYTES = Buffer.from(
   "hex"
 );
 
+// Valid minimal 1x1 PNG binary for attendance document upload verification
+const SYNTHETIC_PNG_BYTES = Buffer.from(
+  "89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000a49444154789c63000100000500010d0a2db40000000049454e44ae426082",
+  "hex"
+);
+
 function runPsql(sql) {
   return new Promise((resolve, reject) => {
     const child = spawn(
@@ -161,9 +167,11 @@ async function main() {
     await waitForHealth();
     console.log("    Next.js server healthy on", APP_URL);
 
-    // 1. Seed Super Admin, Inspector, Multi-Role (Inspector + Reviewer), and Print Officer via GoTrue & DB
+    // 1. Seed all 6 canonical role personas (Super Admin, Admin Proyek, Korlap, Inspector, Multi-Role Reviewer+Print, Print Officer)
     const runTag = Date.now().toString(36);
     const sa = await createAndSignInLocalUser(`pw-sa-${runTag}@example.test`, "SyntheticPass123!");
+    const admin = await createAndSignInLocalUser(`pw-admin-${runTag}@example.test`, "SyntheticPass123!");
+    const korlap = await createAndSignInLocalUser(`pw-korlap-${runTag}@example.test`, "SyntheticPass123!");
     const insp = await createAndSignInLocalUser(`pw-insp-${runTag}@example.test`, "SyntheticPass123!");
     const multi = await createAndSignInLocalUser(`pw-multi-${runTag}@example.test`, "SyntheticPass123!");
     const printer = await createAndSignInLocalUser(`pw-print-${runTag}@example.test`, "SyntheticPass123!");
@@ -171,6 +179,8 @@ async function main() {
     const saAppId = crypto.randomUUID();
     const helperAppId = crypto.randomUUID();
     const helperAuthId = crypto.randomUUID();
+    const adminAppId = crypto.randomUUID();
+    const korlapAppId = crypto.randomUUID();
     const inspAppId = crypto.randomUUID();
     const multiAppId = crypto.randomUUID();
     const printerAppId = crypto.randomUUID();
@@ -181,6 +191,8 @@ async function main() {
       INSERT INTO public.app_users (id, auth_user_id, display_name, account_status, row_version)
       VALUES
         ('${saAppId}', '${sa.userId}', 'PW Super Admin', 'APPROVED', 1),
+        ('${adminAppId}', '${admin.userId}', 'PW Admin Proyek', 'APPROVED', 1),
+        ('${korlapAppId}', '${korlap.userId}', 'PW Koordinator Lapangan', 'APPROVED', 1),
         ('${inspAppId}', '${insp.userId}', 'PW Field Inspector', 'APPROVED', 1),
         ('${multiAppId}', '${multi.userId}', 'PW Multi Reviewer Inspector', 'APPROVED', 1),
         ('${printerAppId}', '${printer.userId}', 'PW Print Officer', 'APPROVED', 1),
@@ -196,6 +208,28 @@ async function main() {
       "/api/v1/projects",
       { code: `PW-PRJ-${runTag.toUpperCase()}`, name: "Playwright Test Project", timezone: "Asia/Jakarta" },
       `pw-prj-${runTag}`
+    );
+    await apiJson(
+      sa.cookieStr,
+      "/api/v1/admin/roles/grant",
+      {
+        target_user_id: adminAppId,
+        role_code: "admin",
+        project_id: prj.project_id,
+        reason: "Playwright synthetic admin role"
+      },
+      `pw-role-admin-${runTag}`
+    );
+    await apiJson(
+      sa.cookieStr,
+      "/api/v1/admin/roles/grant",
+      {
+        target_user_id: korlapAppId,
+        role_code: "korlap",
+        project_id: prj.project_id,
+        reason: "Playwright synthetic korlap role"
+      },
+      `pw-role-korlap-${runTag}`
     );
     await apiJson(
       sa.cookieStr,
@@ -347,9 +381,14 @@ async function main() {
     const unauthCtx = await browser.newContext();
     const unauthPage = await unauthCtx.newPage();
     const unauthErrors = [];
+    const notFoundUrls = [];
     unauthPage.on("pageerror", (e) => unauthErrors.push(e.message));
+    unauthPage.on("response", (res) => {
+      if (res.status() === 404) notFoundUrls.push(res.url());
+    });
 
     await unauthPage.goto(`${APP_URL}/`, { waitUntil: "networkidle" });
+    assert.equal(notFoundUrls.length, 0, `Unexpected 404 responses on /: ${notFoundUrls.join(", ")}`);
     assertNoForbiddenCodes("/", await unauthPage.locator("body").innerText());
 
     // Verify Light theme default + Dark theme toggle + zero horizontal overflow
@@ -428,6 +467,79 @@ async function main() {
     assert.equal(saErrors.length, 0, `Unexpected SA pageerrors: ${saErrors.join("; ")}`);
     await saCtx.close();
     console.log("    PASS: Super Admin /dashboard & routes render with 200 and zero leaked internal codes");
+
+    // 4b. Single-role Admin Proyek flow (/dashboard -> /workspace)
+    const adminCtx = await browser.newContext();
+    await adminCtx.addCookies([
+      {
+        name: "sb-127-auth-token",
+        value: admin.cookieStr.replace("sb-127-auth-token=", ""),
+        domain: "127.0.0.1",
+        path: "/"
+      }
+    ]);
+    const adminPage = await adminCtx.newPage();
+    const adminErrors = [];
+    adminPage.on("pageerror", (e) => adminErrors.push(e.message));
+
+    await adminPage.goto(`${APP_URL}/dashboard`, { waitUntil: "networkidle" });
+    await adminPage.getByRole("heading", { name: "Dashboard Admin Proyek" }).waitFor({ state: "visible" });
+    assertNoForbiddenCodes("/dashboard (admin)", await adminPage.locator("body").innerText());
+    assert.equal(await adminPage.getByRole("link", { name: "Kelola Akun" }).count(), 0, "Admin Proyek must not see Kelola Akun");
+
+    const wsResp = await adminPage.goto(`${APP_URL}/workspace`, { waitUntil: "networkidle" });
+    assert.equal(wsResp?.status(), 200, "Expected 200 on /workspace for admin");
+    await adminPage.getByText(`PW-PRJ-${runTag.toUpperCase()}`).first().waitFor({ state: "visible" });
+    await adminPage.getByLabel("Tanggal target").fill(new Date().toISOString().slice(0, 10));
+    await adminPage.getByLabel("Jumlah target").fill("15");
+    await adminPage.getByRole("button", { name: "Buat Rencana Target" }).click();
+    await adminPage.getByText("Draft target plan dibuat").waitFor({ state: "visible", timeout: 15000 });
+    assertNoForbiddenCodes("/workspace (admin)", await adminPage.locator("body").innerText());
+    assert.equal(adminErrors.length, 0, `Unexpected Admin pageerrors: ${adminErrors.join("; ")}`);
+    await adminCtx.close();
+    console.log("    PASS: Single-role Admin Proyek dashboard & /workspace target plan creation verified!");
+
+    // 4c. Single-role Koordinator Lapangan (Korlap) flow (/dashboard -> /inspections -> /operations)
+    const korlapCtx = await browser.newContext();
+    await korlapCtx.addCookies([
+      {
+        name: "sb-127-auth-token",
+        value: korlap.cookieStr.replace("sb-127-auth-token=", ""),
+        domain: "127.0.0.1",
+        path: "/"
+      }
+    ]);
+    const korlapPage = await korlapCtx.newPage();
+    const korlapErrors = [];
+    korlapPage.on("pageerror", (e) => korlapErrors.push(e.message));
+
+    await korlapPage.goto(`${APP_URL}/dashboard`, { waitUntil: "networkidle" });
+    await korlapPage.getByRole("heading", { name: "Dashboard Koordinator Lapangan" }).waitFor({ state: "visible" });
+    assertNoForbiddenCodes("/dashboard (korlap)", await korlapPage.locator("body").innerText());
+    assert.equal(await korlapPage.getByRole("link", { name: "Kelola Akun" }).count(), 0, "Korlap must not see Kelola Akun");
+
+    await korlapPage.goto(`${APP_URL}/inspections`, { waitUntil: "networkidle" });
+    assert.equal(await korlapPage.getByRole("button", { name: "Scan QR / OCR Kamera" }).count(), 0, "Korlap must not see Scanner");
+    await korlapPage.getByRole("heading", { name: /Klaim Unit Aktif/ }).waitFor({ state: "visible" });
+    await korlapPage.getByRole("heading", { name: /Permintaan Pembatalan Unit/ }).waitFor({ state: "visible" });
+
+    const opsResp = await korlapPage.goto(`${APP_URL}/operations`, { waitUntil: "networkidle" });
+    assert.equal(opsResp?.status(), 200, "Expected 200 on /operations for korlap");
+    await korlapPage.getByRole("heading", { name: /Dokumen PDF/ }).waitFor({ state: "visible" });
+    const attFileInput = korlapPage
+      .locator("label")
+      .filter({ hasText: "Pilih File Absensi & Catat" })
+      .locator('input[type="file"]');
+    await attFileInput.setInputFiles({
+      name: "absensi-korlap.png",
+      mimeType: "image/png",
+      buffer: SYNTHETIC_PNG_BYTES
+    });
+    await korlapPage.getByText("Dokumen absensi tercatat").waitFor({ state: "visible", timeout: 15000 });
+    assertNoForbiddenCodes("/operations (korlap)", await korlapPage.locator("body").innerText());
+    assert.equal(korlapErrors.length, 0, `Unexpected Korlap pageerrors: ${korlapErrors.join("; ")}`);
+    await korlapCtx.close();
+    console.log("    PASS: Single-role Korlap dashboard, /inspections monitoring & /operations attendance upload verified!");
 
     // 5. Single-role Mobile Inspector flow (/dashboard -> /inspections)
     const inspCtx = await browser.newContext({ viewport: { width: 412, height: 915 } });

@@ -1630,6 +1630,16 @@ a {
   display: none;
 }
 
+@media (max-width: 600px) {
+  .topbar {
+    gap: 10px;
+  }
+
+  .hide-on-xs {
+    display: none;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
