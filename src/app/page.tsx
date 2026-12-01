@@ -23,7 +23,7 @@ const foundationItems = [
     icon: <QrCodeIcon size={19} />,
     title: "Inspeksi & Bukti Lapangan",
     description:
-      "Scan QR/Barcode & OCR Nomor Seri lewat kamera, klaim unit antarbendungan, checklist cepat, dan unggah foto/video."
+      "Scan QR/Barcode & OCR Nomor Seri lewat kamera, klaim unit anti-benturan, checklist cepat, dan unggah foto/video."
   },
   {
     number: "03",
@@ -51,7 +51,7 @@ export default function HomePage() {
         </Link>
 
         <div className="topbar-utilities">
-          <span className="environment-pill">
+          <span className="environment-pill hide-on-xs">
             <span className="status-dot" />
             Operasional
           </span>
