@@ -7,7 +7,7 @@
 
 BEGIN;
 
--- 1. pg_catalog T-18 security assertions
+-- 1. pg_catalog T-18 security assertions [TC-CMD-018-011]
 DO $$
 DECLARE
   v_bad_roles int;
@@ -107,7 +107,7 @@ INSERT INTO public.user_roles (id, user_id, role_id, project_id, status, granted
 SELECT 'dddddddd-dddd-4ddd-8ddd-dddddddddddd', 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', r.id, NULL, 'ACTIVE', 'cccccccc-cccc-4ccc-8ccc-cccccccccccc', 'Synthetic bootstrap initial super_admin'
 FROM public.roles r WHERE r.code = 'super_admin';
 
--- 3. Negative direct-DML test as `authenticated` (must fail with insufficient_privilege)
+-- 3. Negative direct-DML test as `authenticated` (must fail with insufficient_privilege) [TC-CMD-018-001]
 SET LOCAL ROLE authenticated;
 SET LOCAL request.jwt.claim.sub = '22222222-2222-4222-8222-222222222222';
 
@@ -137,7 +137,7 @@ BEGIN
 END
 $$;
 
--- 4. CMD-001: applicant submits request, tests idempotent replay, key reuse, and duplicate pending
+-- 4. CMD-001: applicant submits request, tests idempotent replay, key reuse, and duplicate pending [TC-CMD-018-008][TC-CMD-018-009]
 DO $$
 DECLARE
   v_res jsonb;
@@ -331,7 +331,7 @@ DO $$
 DECLARE
   v_res jsonb;
 BEGIN
-  -- Non-super-admin delegated operator cannot grant or revoke super_admin (delegation ceiling)
+  -- Non-super-admin delegated operator cannot grant or revoke super_admin (delegation ceiling) [TC-AUTH-005][TC-CMD-018-005]
   v_res := public.cmd_grant_role_v1('idem-del-grant', 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', 'super_admin', NULL, now(), NULL, 'Attempt to grant super_admin without super_admin role');
   IF v_res->>'status' <> 'PERMISSION_DENIED' THEN
     RAISE EXCEPTION 'CMD-004 DELEGATION CEILING FAIL: expected PERMISSION_DENIED, got %', v_res;

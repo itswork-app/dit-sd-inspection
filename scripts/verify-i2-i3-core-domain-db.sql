@@ -166,6 +166,7 @@ BEGIN
   v_inst2_id := (v_res->>'instrument_id')::uuid;
 
   -- Save draft config (sections, items, spec_fields, evidence_slots)
+  -- [TC-CFG-001-002][TC-CFG-001-003][TC-CFG-001-006] Save draft, guard stale draft, publish, and enforce immutability
   v_res := public.cmd_save_instrument_draft_v1(
     'idem-drft-01',
     v_inst_id,
@@ -362,7 +363,7 @@ BEGIN
     RAISE EXCEPTION 'CMD-024 END FAIL: %', v_res;
   END IF;
 
-  -- Outsider without project access sees ZERO projects, ZERO units, ZERO conflicts via RLS
+  -- Outsider without project access sees ZERO projects, ZERO units, ZERO conflicts via RLS [TC-CMD-018-013]
   PERFORM set_config('request.jwt.claim.sub', '10000005-0000-4000-8000-000000000005', true);
   IF (SELECT count(*) FROM public.projects) <> 0
      OR (SELECT count(*) FROM public.units) <> 0
@@ -371,7 +372,7 @@ BEGIN
     RAISE EXCEPTION 'RLS PROJECT ISOLATION FAIL: outsider saw scoped domain rows';
   END IF;
 
-  -- Switch to Super Admin: test CMD-021 deactivate instrument + CMD-010 project closure fence (blocked while session open, succeeds after session CLOSED)
+  -- Switch to Super Admin: test CMD-021 deactivate instrument + CMD-010 project closure fence [TC-CFG-001-007][TC-SESSION-001][TC-SESSION-002]
   PERFORM set_config('request.jwt.claim.sub', '10000001-0000-4000-8000-000000000001', true);
   v_res := public.cmd_deactivate_instrument_v1('idem-deact-1', v_inst_id, 2, 'Retiring synthetic IFP for future use');
   IF v_res->>'status' <> 'DEACTIVATED' THEN

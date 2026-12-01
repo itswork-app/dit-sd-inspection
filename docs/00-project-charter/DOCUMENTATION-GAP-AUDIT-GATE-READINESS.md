@@ -1,12 +1,12 @@
 # Documentation Gap Audit — Gate Implementation Readiness
 
 **Document ID:** DGA-001  
-**Version:** 2.7.0
-**Audit date:** 2026-11-27  
-**Branch reviewed:** `main` (post-merge PR #42; current baseline `ae271615bacae3c3b48eeaafee72ae1c6829fbf1`)  
-**Reviewed baseline HEAD:** `ae271615bacae3c3b48eeaafee72ae1c6829fbf1` (`main`, merge commit for PR #42; includes PRs #38–#42)  
+**Version:** 2.8.0
+**Audit date:** 2026-12-01  
+**Branch reviewed:** `main` (`799232deb743e192039ee52063e1e2b64e218152`, post-PR #56)  
+**Reviewed baseline HEAD:** `799232deb743e192039ee52063e1e2b64e218152`  
 **Authority:** Master Implementation Blueprint MIB-001  
-**Status:** `G9-F1` + `G9-TECH` FROZEN; `G10` FULL-SYSTEM SYNTHETIC IMPLEMENTATION (`I1→I5`) ACTIVE/IMPLEMENTED; `G11` PARTIAL (LOCAL EVIDENCE + MAIN-PUSH CI PASS; REPOSITORY RULESET DISABLED); `G12` NOT VERIFIED / BLOCKED  
+**Status:** `G9-F1` + `G9-TECH` FROZEN; `G10` FULL-SYSTEM SYNTHETIC IMPLEMENTATION (`I1→I5`) ACTIVE/IMPLEMENTED; `G11` PARTIAL (`DGA-B15` ACTIVE RULESET CLOSED; STAGING-TO-LOCAL RESTORE, STAGING HTTP PROBE, 10/10 LOCAL SUITES PASS; REAL-DEVICE UAT & PO SLO APPROVAL OPEN); `G12` NOT VERIFIED / BLOCKED  
 **Product Owner authorization:** CONDITIONAL IMPLEMENTATION AUTHORIZATION RECEIVED (2026-11-24); PO RESPONSIBILITY CLARIFICATION (2026-11-25); FINAL PO SEMANTIC DECISIONS & `PO-2026-11-27-G9-TECH-G10-SYNTHETIC-001` FREEZE/ACTIVATION SIGN-OFF (2026-11-27)
 **G10 implementation status:** `G10-F1` ACTIVE (2026-11-25); `G10` FULL-SYSTEM SYNTHETIC IMPLEMENTATION ACTIVE (2026-11-27; local `I1→I5` slices & local `G11` verification passed on isolated synthetic stack)
 
@@ -1389,3 +1389,24 @@ Following Product Owner terminal linking (`supabase link --project-ref emqlbtnej
 - **Dependency vulnerability scan (`npm audit --json`):** **PASS** — `0` vulnerabilities (`info:0, low:0, moderate:0, high:0, critical:0, total:0`).
 - **Static secret & `service_role` scan:** **PASS** — `git ls-files` contains `0` tracked `.env`/`.pem`/`.key`/credential files; `src/` contains `0` references to `service_role` or secret keys.
 - **`WP-06` remediation (`QA-TRACE-001` v1.0.0):** Added stable `TC-*` tags (`[TC-OFF-003]`, `[TC-OFF-008]`, `[TC-EVD-002]`, `[TC-EVD-004]`, `[TC-DOC-001]`, `[TC-CAP-005]`, `[TC-UNIT-016-003]`, `[TC-PRINT-005]`, `[TC-AUTH-002]`, `[TC-AUTH-003]`, `[TC-AUTH-009]`) directly in test sources and created [QA-AUTOMATED-TRACEABILITY-MANIFEST.md](../04-quality/QA-AUTOMATED-TRACEABILITY-MANIFEST.md) linking **24** verified catalogue IDs to exact assertions while explicitly keeping the remaining `534` IDs `PLANNED / NOT EXECUTED` or `EXTERNAL / BLOCKED`. `WP-06` and `G11` remain **PARTIAL**.
+
+---
+
+## 27. G11 Technical Blocker Closure & Staging Rehearsal Checkpoint — 2026-12-01
+
+Executed on branch `chore/g11-blocker-closure-and-audit-sync` against baseline `main` `799232deb743e192039ee52063e1e2b64e218152` and bounded synthetic staging `emqlbtnejinbqlxpoakd` (`AGENTS.md` §3.4 `PO-2026-11-27-STAGING-SYNTHETIC-001`):
+
+1. **`DGA-B15` / `WP-02` Closed (GitHub Ruleset `28208385` Active):** Updated repository ruleset `main` (`28208385`) to `enforcement: "active"` with `deletion`, `non_fast_forward`, `pull_request` (solo-maintainer `required_approving_review_count: 0`, `allowed_merge_methods: ["merge", "squash", "rebase"]`), and strict `required_status_checks` (`"Quality checks"`).
+2. **Staging Migration Parity & Read-Only Security Snapshot (`emqlbtnejinbqlxpoakd`):** `supabase migration list --remote` confirmed `16/16` parity (`20261127050000`–`20261127120000`); `supabase db query --linked --read-only` confirmed `public_tables: 62`, `rls_enabled: 62`, `rls_forced: 62`, `roles_seeded: 6`, `permissions_seeded: 39`, `private_bucket_exists: 1`, `storage_object_count: 0`, `definer_roles_safe: 2`, `forbidden_cmd044_or_045_048_funcs: 0`, `app_users_count: 3`, `audit_events_count: 7`.
+3. **`DGA-B06` / `WP-03` Staging-to-Local Restore & Local Storage Bytes Rehearsal:**
+   - Non-destructive `supabase db dump --linked` (`schema.sql` `545,627` B in `6,824 ms`, SHA-256 `0fee598b2d7264d782b777c05589d11c37c3494fb4a751aac16f9c0770767465`; `data.sql` `29,826` B in `14,850 ms`, SHA-256 `b132064ba350e788742678b9d1a6b226d190670b8565222386bff9520d509bb`) restored into isolated local `dit_sd_staging_restore_drill` in `3,657 ms` (`62/62` tables/RLS and exact row parity, then dropped and temporary files deleted).
+   - Enhanced [verify-g11-backup-restore-drill.mjs](../../scripts/verify-g11-backup-restore-drill.mjs) passed with Storage object bytes SHA-256 parity (`backup_ms=209`, `restore_ms=2237`, `storage_roundtrip_ms=207`, `storage_sha256_match=true`, `62/62` tables/RLS). Production managed-provider RPO/RTO & Ops sign-off remain **OPEN (`G12`)**.
+4. **`DGA-B08` / `WP-05` Staging Staged Concurrency Baseline & Local Load Benchmark:**
+   - Live staging `https://dit-sd-inspection.vercel.app/api/health` across `10/25/50/75/100` concurrent `GET` requests returned `0` errors across all waves; at `100` concurrent: `p50=338 ms`, `p95=378 ms`, `p99=426 ms`, `max=788 ms`, `121.0 req/s`.
+   - Local [verify-g11-load-benchmark.mjs](../../scripts/verify-g11-load-benchmark.mjs) passed: Wave 1 (`100` mixed reads, `0` errors, `106.4 req/s`, `p95=908.3 ms`), Wave 2 (`40` `CMD-022` writes, `0` errors, `135.8 req/s`, `p95=291.4 ms`). Numeric SLO thresholds are drafted in `G11-ECP-001` v1.1.0 as `PROPOSED — PENDING PO APPROVAL`.
+5. **`WP-06` Traceability Expansion, Security Audit & 10/10 Local G11 Verification PASS:**
+   - Patched transitive `cross-spawn` (`7.0.6 -> 7.1.2`) via `npm audit fix`: `npm audit --json` now reports `0` vulnerabilities (`total: 0`), `0` tracked secret files, `0` `service_role` usages in `src/`.
+   - Expanded `QA-TRACE-001` v1.1.0 to **52 / 558** explicitly mapped catalogue IDs across verified assertions (`506` remaining `PLANNED / NOT EXECUTED` or `EXTERNAL / BLOCKED`).
+   - Executed and passed **all 10 local verification suites** + `npm run check` (`19` Vitest / `109` tests, `5` Node migration tests, `16` migrations, `eslint`, `tsc --noEmit`, `next build`): `verify-i1-i2-db.sql`, `verify-i2-i3-core-domain-db.sql`, `verify-i3-i4-inspection-sync-db.sql`, `verify-i4-i5-docs-print-notif-db.sql`, `verify-g11-concurrency.mjs`, `verify-g11-http-e2e.mjs`, `verify-g11-storage-pdf-e2e.mjs`, `verify-g11-backup-restore-drill.mjs`, `verify-g11-load-benchmark.mjs`, `verify-ui-playwright.mjs` (6/6 roles including mobile `412x915` Inspector flow).
+
+**Remaining Open / External Gates (`G12` & PO/Device UAT):** `DGA-B01..B05` (official IFP/SB source ownership, institutional BA authority, `T-10` privacy/retention, `T-12` provider ownership/billing/custodians), `DGA-B07` (`WP-04` physical Android Chrome real-device offline UAT), `WP-05` PO ratification of numeric SLOs + authenticated 100-user staging upload test, and `CMD-044` / external `CMD-053` providers remain **OPEN / BLOCKED**.

@@ -9,7 +9,7 @@ import {
 const SQL_CODE_PATTERN = /^[A-Z0-9][A-Z0-9_-]{0,63}$/;
 
 describe("PRESET_TEMPLATES", () => {
-  it("matches official IFP specification (4 sections, 49 items, 14 specs, 10 required photos + defect)", () => {
+  it("[TC-IFP-SP-001][TC-IFP-PH-001] matches official IFP specification (4 sections, 49 items, 14 specs, 10 required photos + defect)", () => {
     const ifp = PRESET_TEMPLATES.IFP;
     const totalItems = ifp.sections.reduce((acc, sec) => acc + sec.items.length, 0);
     const requiredSlots = ifp.evidence_slots.filter((s) => s.required);
@@ -32,7 +32,7 @@ describe("PRESET_TEMPLATES", () => {
     for (const sl of ifp.evidence_slots) expect(sl.code).toMatch(SQL_CODE_PATTERN);
   });
 
-  it("matches official Standing Bracket specification (2 sections, 19 items, 5 required photos + defect)", () => {
+  it("[TC-BRK-PH-001] matches official Standing Bracket specification (2 sections, 19 items, 5 required photos + defect)", () => {
     const sb = PRESET_TEMPLATES.SB;
     const totalItems = sb.sections.reduce((acc, sec) => acc + sec.items.length, 0);
     const requiredSlots = sb.evidence_slots.filter((s) => s.required);

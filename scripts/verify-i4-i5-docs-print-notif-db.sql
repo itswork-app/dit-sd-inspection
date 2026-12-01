@@ -205,7 +205,7 @@ BEGIN
   END IF;
   v_doc2_id := (v_res->>'document_id')::uuid;
 
-  -- DOC-003: Printing superseded v1 MUST FAIL DOCUMENT_VERSION_SUPERSEDED!
+  -- DOC-003: Printing superseded v1 MUST FAIL DOCUMENT_VERSION_SUPERSEDED! [TC-PRINT-001]
   v_res := public.cmd_record_print_v1('s4-prt-sup', v_doc1_id, 1, NULL, 'browser-dialog');
   IF v_res->>'status' <> 'DOCUMENT_VERSION_SUPERSEDED' THEN
     RAISE EXCEPTION 'CMD-037 DOC-003 SUPERSEDED FAIL: %', v_res;
@@ -221,7 +221,7 @@ BEGIN
     RAISE EXCEPTION 'CMD-037 POST-CLOSED PRINT FAIL: %', v_res;
   END IF;
 
-  -- CMD-038 Print Batch with 1 valid current v2 + 1 superseded v1 -> PARTIAL!
+  -- CMD-038 Print Batch with 1 valid current v2 + 1 superseded v1 -> PARTIAL! [TC-PRINT-BATCH-004]
   v_res := public.cmd_record_print_batch_v1(
     's4-bat-001', v_proj_id, v_sess_id,
     pg_catalog.jsonb_build_array(

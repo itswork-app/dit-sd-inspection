@@ -680,6 +680,7 @@ async function main() {
     assert.equal(await multiPage.getByRole("tab", { name: "Inspector" }).count(), 0, "Reviewer+Print multi-role must not show unassigned Inspector tab");
     assert.equal(await multiPage.getByRole("link", { name: "Workspace" }).count(), 0, "Reviewer+Print multi-role must not show Workspace nav");
     assert.equal(await multiPage.getByRole("link", { name: "Kelola Akun" }).count(), 0, "Reviewer+Print multi-role must not show Kelola Akun nav");
+    // [TC-AUTH-006] Multi-role account receives only explicitly assigned roles/scopes (no Inspector/Workspace/Kelola Akun)
     assertNoForbiddenCodes("/dashboard (multi-role reviewer+print)", await multiPage.locator("body").innerText());
 
     // Switch to Reviewer tab and verify the submitted inspection appears in Reviewer queue

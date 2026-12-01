@@ -21,6 +21,15 @@ import { performance } from "node:perf_hooks";
 const CONTAINER = "supabase_db_dit-sd-inspection";
 const RESTORE_DB = "dit_sd_restore_drill";
 const DUMP_PATH_IN_CONTAINER = "/tmp/dit_sd_g11_backup_drill.dump";
+const LOCAL_SUPABASE_URL = process.env.LOCAL_SUPABASE_URL ?? "http://127.0.0.1:54421";
+const LOCAL_SERVICE_ROLE_KEY =
+  process.env.LOCAL_SUPABASE_SERVICE_ROLE_KEY ??
+  "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZS1kZW1vIiwicm9sZSI6InNlcnZpY2Vfcm9sZSIsImV4cCI6MTk4MzgxMjk5Nn0.EGIM96RAZx35lJzdJsyH-qQwv8Hdp7fsn3W0YpN81IU";
+const STORAGE_PROBE_KEY = "drill/rehearsal-probe.png";
+const SYNTHETIC_PNG_BYTES = Buffer.from(
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+X2ZkAAAAASUVORK5CYII=",
+  "base64"
+);
 
 function dockerExec(args, stdinText = null) {
   return new Promise((resolve, reject) => {
@@ -173,6 +182,14 @@ async function main() {
 
   try {
     // 2. Create fresh isolated database for restore rehearsal (with required Supabase auth.users stub FK target)
+    const authUserRows = await psql("postgres", `SELECT DISTINCT auth_user_id::text FROM public.app_users;`);
+    const authIds = authUserRows
+      .split(/\r?\n/)
+      .map((s) => s.trim())
+      .filter((s) => /^[0-9a-f-]{36}$/i.test(s));
+    if (!authIds.includes(saId)) authIds.push(saId);
+    const authValuesSql = authIds.map((id) => `('${id}')`).join(", ");
+
     await psql("postgres", `DROP DATABASE IF EXISTS ${RESTORE_DB};`);
     await psql("postgres", `CREATE DATABASE ${RESTORE_DB};`);
     await psql(
@@ -184,7 +201,7 @@ async function main() {
       CREATE TABLE auth.users (id uuid PRIMARY KEY);
       CREATE OR REPLACE FUNCTION auth.uid() RETURNS uuid LANGUAGE sql STABLE AS $$ SELECT NULL::uuid $$;
       CREATE OR REPLACE FUNCTION auth.role() RETURNS text LANGUAGE sql STABLE AS $$ SELECT 'authenticated'::text $$;
-      INSERT INTO auth.users (id) VALUES ('${saId}');
+      INSERT INTO auth.users (id) VALUES ${authValuesSql} ON CONFLICT (id) DO NOTHING;
       DROP SCHEMA IF EXISTS public;
       `
     );
@@ -211,6 +228,39 @@ async function main() {
     assert.deepEqual(postRestore.stats, preBackup.stats, "Restored table/RLS/row counts must match pre-backup exactly");
     assert.equal(postRestore.dataSha256, preBackup.dataSha256, "Restored canonical data SHA-256 must match pre-backup exactly");
 
+    // 5. Verify local private Storage object bytes (`inspection-private`) round-trip + SHA-256 parity
+    const storageStart = performance.now();
+    const expectedStorageSha256 = crypto.createHash("sha256").update(SYNTHETIC_PNG_BYTES).digest("hex");
+    const putRes = await fetch(`${LOCAL_SUPABASE_URL}/storage/v1/object/inspection-private/${STORAGE_PROBE_KEY}`, {
+      method: "POST",
+      headers: {
+        apikey: LOCAL_SERVICE_ROLE_KEY,
+        authorization: `Bearer ${LOCAL_SERVICE_ROLE_KEY}`,
+        "content-type": "image/png",
+        "x-upsert": "true"
+      },
+      body: SYNTHETIC_PNG_BYTES
+    });
+    assert.equal(putRes.ok, true, `Local Storage probe upload failed (${putRes.status})`);
+
+    const getRes = await fetch(`${LOCAL_SUPABASE_URL}/storage/v1/object/inspection-private/${STORAGE_PROBE_KEY}`, {
+      headers: {
+        apikey: LOCAL_SERVICE_ROLE_KEY,
+        authorization: `Bearer ${LOCAL_SERVICE_ROLE_KEY}`
+      }
+    });
+    assert.equal(getRes.ok, true, `Local Storage probe readback failed (${getRes.status})`);
+    const readbackBytes = Buffer.from(await getRes.arrayBuffer());
+    const readbackSha256 = crypto.createHash("sha256").update(readbackBytes).digest("hex");
+    assert.equal(readbackBytes.byteLength, SYNTHETIC_PNG_BYTES.byteLength, "Storage byte length must match");
+    assert.equal(readbackSha256, expectedStorageSha256, "Storage SHA-256 must match uploaded bytes");
+
+    const storageRowCount = Number(
+      await psql("postgres", `SELECT count(*) FROM storage.objects WHERE bucket_id = 'inspection-private' AND name = '${STORAGE_PROBE_KEY}';`)
+    );
+    assert.equal(storageRowCount, 1, "Expected storage.objects row for rehearsal probe");
+    const storageRoundtripMs = Math.round(performance.now() - storageStart);
+
     console.log("    Post-restore snapshot:", JSON.stringify(postRestore));
     console.log(
       "    SUMMARY:",
@@ -218,15 +268,26 @@ async function main() {
         scope: "LOCAL_SYNTHETIC_REHEARSAL_ONLY",
         backup_ms: backupMs,
         restore_ms: restoreMs,
+        storage_roundtrip_ms: storageRoundtripMs,
         archive_bytes: archiveBytes,
         archive_sha256: archiveSha256,
         data_sha256_match: true,
+        storage_bytes: readbackBytes.byteLength,
+        storage_sha256: readbackSha256,
+        storage_sha256_match: true,
         public_tables: postRestore.stats.public_table_count,
         rls_enabled_forced: `${postRestore.stats.rls_enabled_count}/${postRestore.stats.rls_forced_count}`
       })
     );
     console.log("\nALL_G11_LOCAL_BACKUP_RESTORE_DRILL_PASSED");
   } finally {
+    await fetch(`${LOCAL_SUPABASE_URL}/storage/v1/object/inspection-private/${STORAGE_PROBE_KEY}`, {
+      method: "DELETE",
+      headers: {
+        apikey: LOCAL_SERVICE_ROLE_KEY,
+        authorization: `Bearer ${LOCAL_SERVICE_ROLE_KEY}`
+      }
+    }).catch(() => {});
     await psql("postgres", `DROP DATABASE IF EXISTS ${RESTORE_DB};`).catch(() => {});
     await dockerExec(["rm", "-f", DUMP_PATH_IN_CONTAINER]).catch(() => {});
   }
