@@ -1,4 +1,11 @@
 import Link from "next/link";
+import {
+  AlertTriangleIcon,
+  ArrowRightIcon,
+  CheckCircleIcon,
+  ShieldCheckIcon
+} from "@/components/ui/icons";
+import { ThemeToggle } from "@/components/ui/theme-toggle";
 import { isSupabaseConfigured } from "@/lib/env";
 import { GoogleSignInButton } from "./google-sign-in-button";
 
@@ -16,22 +23,75 @@ export default async function LoginPage({ searchParams }: LoginPageProps) {
     <main className="workspace auth-workspace">
       <header className="topbar">
         <Link className="brand" href="/" aria-label="Dit. SD Inspection home">
-          <span className="brand-mark">SD</span>
-          <span><strong>Dit. SD Inspection</strong><small>Digital inspection workspace</small></span>
+          <span className="brand-mark">
+            <ShieldCheckIcon size={20} />
+          </span>
+          <span>
+            <strong>Dit. SD Inspection</strong>
+            <small>Portal Inspeksi Digital</small>
+          </span>
         </Link>
-        <span className="environment-pill">SECURE SIGN-IN</span>
+
+        <div className="topbar-utilities">
+          <span className="status-badge status-badge-info">Akses Aman</span>
+          <ThemeToggle />
+        </div>
       </header>
+
       <section className="auth-panel" aria-labelledby="login-title">
-        <p className="eyebrow">ACCOUNT ACCESS</p>
+        <p className="eyebrow">AKSES PORTAL</p>
         <h1 id="login-title">Masuk ke workspace</h1>
-        <p className="auth-description">Gunakan akun Google yang ditetapkan untuk pekerjaan inspeksi Direktorat Sekolah Dasar.</p>
-        {callbackFailed ? <p className="auth-error" role="alert">Login belum berhasil diselesaikan. Silakan mulai kembali.</p> : null}
-        {sessionInvalid ? <p className="auth-error" role="alert">Sesi tidak valid atau telah berakhir. Silakan login kembali.</p> : null}
-        {signedOut ? <p className="auth-success" role="status">Anda telah keluar dari sesi aplikasi.</p> : null}
+        <p className="auth-description">
+          Gunakan akun Google resmi atau terdaftar untuk memulai pekerjaan inspeksi Direktorat
+          Sekolah Dasar.
+        </p>
+
+        {callbackFailed ? (
+          <div className="feedback-banner feedback-banner-err" role="alert" style={{ marginBottom: 14 }}>
+            <span className="feedback-banner-icon" aria-hidden="true">
+              <AlertTriangleIcon size={18} />
+            </span>
+            <p className="feedback-banner-text">
+              Login Google belum berhasil diselesaikan. Silakan mulai ulang proses masuk.
+            </p>
+          </div>
+        ) : null}
+
+        {sessionInvalid ? (
+          <div className="feedback-banner feedback-banner-err" role="alert" style={{ marginBottom: 14 }}>
+            <span className="feedback-banner-icon" aria-hidden="true">
+              <AlertTriangleIcon size={18} />
+            </span>
+            <p className="feedback-banner-text">
+              Sesi telah berakhir atau belum terautentikasi. Silakan login kembali.
+            </p>
+          </div>
+        ) : null}
+
+        {signedOut ? (
+          <div className="feedback-banner feedback-banner-ok" role="status" style={{ marginBottom: 14 }}>
+            <span className="feedback-banner-icon" aria-hidden="true">
+              <CheckCircleIcon size={18} />
+            </span>
+            <p className="feedback-banner-text">Anda telah keluar dari sesi aplikasi.</p>
+          </div>
+        ) : null}
+
         <GoogleSignInButton configured={isSupabaseConfigured()} />
-        <p className="auth-note">Login hanya memverifikasi identitas. Akun baru tetap memerlukan persetujuan dan penetapan role sebelum akses operasional diberikan.</p>
+
+        <p className="auth-note">
+          Autentikasi hanya memverifikasi identitas akun Anda. Pengguna baru tetap memerlukan
+          persetujuan Super Admin dan penetapan peran sebelum mengakses fitur operasional.
+        </p>
       </section>
-      <footer className="footer"><span>Dit. SD Inspection · Portal Inspeksi</span><span><Link href="/">Kembali ke beranda</Link></span></footer>
+
+      <footer className="footer">
+        <span>Dit. SD Inspection · Portal Inspeksi Digital</span>
+        <Link className="auth-link" href="/">
+          <span>Kembali ke beranda</span>
+          <ArrowRightIcon size={14} />
+        </Link>
+      </footer>
     </main>
   );
 }

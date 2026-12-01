@@ -2,6 +2,9 @@
 
 import { useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
+import { FeedbackBanner, type FeedbackState } from "@/components/ui/feedback-banner";
+import { SearchIcon } from "@/components/ui/icons";
+import { StatusBadge } from "@/components/ui/status-badge";
 import type {
   AccountDecisionRecord,
   AccountRequestRecord,
@@ -44,7 +47,8 @@ export function AdminAccountsPanel({
 }: AdminAccountsPanelProps) {
   const router = useRouter();
   const [busyKey, setBusyKey] = useState<string | null>(null);
-  const [feedback, setFeedback] = useState<{ kind: "ok" | "err"; text: string } | null>(null);
+  const [feedback, setFeedback] = useState<FeedbackState>(null);
+  const [userSearch, setUserSearch] = useState("");
 
   // Per-request inline inputs
   const [approveReasons, setApproveReasons] = useState<Record<string, string>>({});
@@ -250,18 +254,19 @@ export function AdminAccountsPanel({
 
   return (
     <div className="admin-section">
-      {feedback ? (
-        <p className={feedback.kind === "ok" ? "auth-success" : "auth-error"} role="status">
-          {feedback.text}
-        </p>
-      ) : null}
+      <FeedbackBanner feedback={feedback} onDismiss={() => setFeedback(null)} />
 
       <section className="admin-panel" aria-labelledby="pending-queue-heading">
         <h2 id="pending-queue-heading">
           Antrean Permintaan Akun ({pendingRequests.length})
         </h2>
         {pendingRequests.length === 0 ? (
-          <p className="rbac-meta">Tidak ada permintaan akun berstatus PENDING saat ini.</p>
+          <div className="empty-state">
+            <p className="empty-state-title">Tidak ada permintaan akun pending</p>
+            <p className="empty-state-copy">
+              Permintaan akses pengguna baru yang menunggu persetujuan akan tampil di sini.
+            </p>
+          </div>
         ) : (
           <div className="admin-list">
             {pendingRequests.map((req) => {
@@ -271,7 +276,7 @@ export function AdminAccountsPanel({
                 <article key={req.id} className="admin-item">
                   <div className="admin-item-header">
                     <strong>{req.requested_display_name}</strong>
-                    <span className="status-badge status-badge-pending">PENDING</span>
+                    <StatusBadge status="PENDING" />
                   </div>
                   <p className="rbac-meta">
                     Diajukan: {new Date(req.requested_at).toLocaleString("id-ID")} · Versi akun:{" "}
@@ -494,9 +499,30 @@ export function AdminAccountsPanel({
       </div>
 
       <section className="admin-panel" aria-labelledby="users-heading">
-        <h2 id="users-heading">Daftar Akun, Role &amp; Scope ({users.length})</h2>
+        <div className="admin-item-header">
+          <h2 id="users-heading">Daftar Akun, Role &amp; Scope ({users.length})</h2>
+          <div className="search-input-wrap">
+            <span className="search-input-icon" aria-hidden="true">
+              <SearchIcon size={15} />
+            </span>
+            <input
+              aria-label="Cari nama pengguna"
+              className="inline-input search-input"
+              type="search"
+              value={userSearch}
+              onChange={(e) => setUserSearch(e.target.value)}
+              placeholder="Cari nama pengguna…"
+            />
+          </div>
+        </div>
         <div className="admin-list">
-          {users.map((user) => {
+          {users
+            .filter(
+              (u) =>
+                !userSearch.trim() ||
+                u.display_name.toLowerCase().includes(userSearch.trim().toLowerCase())
+            )
+            .map((user) => {
             const isSelf = user.id === actorUserId;
             const activeRoles = userRoles.filter(
               (ur) => ur.user_id === user.id && ur.status === "ACTIVE"
@@ -510,11 +536,7 @@ export function AdminAccountsPanel({
                   <strong>
                     {user.display_name} {isSelf ? "(Anda)" : ""}
                   </strong>
-                  <span
-                    className={`status-badge status-badge-${user.account_status.toLowerCase()}`}
-                  >
-                    {user.account_status} · v{user.row_version}
-                  </span>
+                  <StatusBadge status={user.account_status} suffix={`· v${user.row_version}`} />
                 </div>
 
                 <div className="admin-inline">
@@ -524,7 +546,7 @@ export function AdminAccountsPanel({
                   </span>
                   {activeRoles.map((ur) => (
                     <span key={ur.id} className="admin-inline">
-                      <span className="status-badge">
+                      <span className="status-badge status-badge-info mono">
                         {ur.role_code}
                         {ur.project_id ? `:${ur.project_id.slice(0, 6)}…` : ":GLOBAL"}
                       </span>
@@ -549,7 +571,7 @@ export function AdminAccountsPanel({
                   </span>
                   {activeScopes.map((sc) => (
                     <span key={sc.id} className="admin-inline">
-                      <span className="status-badge">
+                      <span className="status-badge status-badge-neutral mono">
                         {sc.scope_type}:{sc.scope_id.slice(0, 6)}…
                       </span>
                       {!isSelf ? (

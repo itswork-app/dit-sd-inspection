@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { CameraIcon, CloseIcon, QrCodeIcon, UploadIcon } from "@/components/ui/icons";
 import { extractSerialCandidates } from "@/lib/inspections/serial-ocr";
 
 type SerialScannerProps = {
@@ -61,13 +62,13 @@ export function SerialScanner({ onDetected }: SerialScannerProps) {
   async function runOcrOnCanvas(canvas: HTMLCanvasElement) {
     setOcrBusy(true);
     setOcrCandidates([]);
-    setStatusNote("Memuat mesin OCR...");
+    setStatusNote("Memuat mesin OCR…");
     try {
       const { recognize } = await import("tesseract.js");
       const result = await recognize(canvas, "eng", {
         logger: (msg) => {
           if (msg.status === "recognizing text" && typeof msg.progress === "number") {
-            setStatusNote(`Membaca OCR... ${Math.round(msg.progress * 100)}%`);
+            setStatusNote(`Membaca teks SN (OCR)… ${Math.round(msg.progress * 100)}%`);
           }
         }
       });
@@ -113,7 +114,7 @@ export function SerialScanner({ onDetected }: SerialScannerProps) {
 
   async function handleOcrPhotoFile(file: File | undefined) {
     if (!file || ocrBusy) return;
-    setStatusNote("Memproses foto label SN...");
+    setStatusNote("Memproses foto label SN…");
     try {
       const bitmap = await createImageBitmap(file);
       const maxWidth = 1280;
@@ -207,12 +208,14 @@ export function SerialScanner({ onDetected }: SerialScannerProps) {
       <div className="admin-inline">
         <button
           type="button"
-          className="auth-button auth-button-secondary admin-btn-sm"
+          className={`auth-button admin-btn-sm ${scanning ? "" : "auth-button-secondary"}`}
           disabled={ocrBusy}
           onClick={() => void startCamera()}
         >
-          {scanning ? "Tutup Kamera" : "Scan QR / OCR Kamera"}
+          {scanning ? <CloseIcon size={15} /> : <CameraIcon size={15} />}
+          <span>{scanning ? "Tutup Kamera" : "Scan QR / OCR Kamera"}</span>
         </button>
+
         {scanning ? (
           <button
             type="button"
@@ -220,41 +223,46 @@ export function SerialScanner({ onDetected }: SerialScannerProps) {
             disabled={ocrBusy}
             onClick={() => void captureVideoFrameForOcr()}
           >
-            {ocrBusy ? "Membaca OCR..." : "Baca Teks SN (OCR)"}
+            <QrCodeIcon size={15} />
+            <span>{ocrBusy ? "Membaca OCR…" : "Baca Teks SN (OCR)"}</span>
           </button>
         ) : null}
+
         <button
           type="button"
           className="auth-button auth-button-secondary admin-btn-sm"
           disabled={ocrBusy}
           onClick={() => ocrInputRef.current?.click()}
         >
-          Foto Label (OCR)
+          <UploadIcon size={15} />
+          <span>Foto Label (OCR)</span>
         </button>
+
         <input
           ref={ocrInputRef}
           type="file"
           accept="image/*"
           capture="environment"
           aria-label="Ambil foto label Serial Number untuk OCR"
-          style={{ display: "none" }}
+          className="is-hidden-input"
           onChange={(e) => {
             const file = e.target.files?.[0];
             e.target.value = "";
             void handleOcrPhotoFile(file);
           }}
         />
-        {statusNote ? <span className="rbac-meta">{statusNote}</span> : null}
       </div>
+
+      {statusNote ? <p className="rbac-meta">{statusNote}</p> : null}
 
       {ocrCandidates.length > 0 ? (
         <div className="admin-inline" aria-label="Kandidat Serial Number OCR">
-          <span className="rbac-meta">Kandidat SN OCR:</span>
+          <span className="rbac-meta">Pilih kandidat SN OCR:</span>
           {ocrCandidates.map((cand) => (
             <button
               key={cand}
               type="button"
-              className="auth-button auth-button-secondary admin-btn-sm"
+              className="filter-chip mono"
               onClick={() => {
                 setStatusNote(`Kandidat dipilih: ${cand}`);
                 onDetected(cand, "ocr");
@@ -267,33 +275,14 @@ export function SerialScanner({ onDetected }: SerialScannerProps) {
       ) : null}
 
       {scanning ? (
-        <div style={{ position: "relative", width: "100%", maxWidth: "360px" }}>
-          <video
-            ref={videoRef}
-            muted
-            playsInline
-            autoPlay
-            style={{
-              width: "100%",
-              display: "block",
-              borderRadius: "10px",
-              border: "1px solid var(--border)"
-            }}
-          />
-          <div
-            aria-hidden="true"
-            style={{
-              position: "absolute",
-              left: "10%",
-              right: "10%",
-              top: "32%",
-              height: "36%",
-              border: "2px dashed #38bdf8",
-              borderRadius: "8px",
-              boxShadow: "0 0 0 9999px rgba(15, 23, 42, 0.28)",
-              pointerEvents: "none"
-            }}
-          />
+        <div className="scanner-viewfinder">
+          <video ref={videoRef} muted playsInline autoPlay className="scanner-video" />
+          <div className="scanner-guide" aria-hidden="true">
+            <div className="scanner-scanline" />
+          </div>
+          <div className="scanner-caption">
+            Posisikan QR/Barcode atau tulisan Serial Number di dalam kotak biru
+          </div>
         </div>
       ) : null}
     </div>

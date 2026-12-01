@@ -2,6 +2,15 @@
 
 import Link from "next/link";
 import { useState } from "react";
+import {
+  ArrowRightIcon,
+  BellIcon,
+  ClipboardCheckIcon,
+  FileTextIcon,
+  LayersIcon,
+  QrCodeIcon
+} from "@/components/ui/icons";
+import { StatusBadge } from "@/components/ui/status-badge";
 import { ROLE_META, type CanonicalRoleCode } from "@/lib/auth/roles";
 
 export type DashboardQueueUnit = {
@@ -63,12 +72,13 @@ function renderRoleSection(role: CanonicalRoleCode, data: DashboardData) {
             <p className="rbac-meta">{ROLE_META.super_admin.description}</p>
           </div>
           <Link className="auth-button admin-btn-sm" href="/admin/accounts">
-            Kelola Akun &amp; Peran
+            <span>Kelola Akun &amp; Peran</span>
+            <ArrowRightIcon size={15} />
           </Link>
         </div>
 
         <div className="kpi-grid">
-          <div className="kpi-card">
+          <div className={`kpi-card ${data.pendingAccountsCount > 0 ? "kpi-card-warn" : ""}`}>
             <span className="kpi-label">Permintaan Akun Pending</span>
             <strong className="kpi-value">{data.pendingAccountsCount}</strong>
           </div>
@@ -76,7 +86,7 @@ function renderRoleSection(role: CanonicalRoleCode, data: DashboardData) {
             <span className="kpi-label">Akun Disetujui</span>
             <strong className="kpi-value">{data.approvedUsersCount}</strong>
           </div>
-          <div className="kpi-card">
+          <div className="kpi-card kpi-card-primary">
             <span className="kpi-label">Proyek Aktif</span>
             <strong className="kpi-value">{data.activeProjectsCount}</strong>
           </div>
@@ -92,7 +102,7 @@ function renderRoleSection(role: CanonicalRoleCode, data: DashboardData) {
               <article key={req.id} className="admin-item">
                 <div className="admin-item-header">
                   <strong>{req.displayName}</strong>
-                  <span className="status-badge status-badge-pending">MENUNGGU PERSETUJUAN</span>
+                  <StatusBadge status="PENDING" label="Menunggu Persetujuan" />
                 </div>
                 <p className="rbac-meta">
                   Diajukan: {new Date(req.requestedAt).toLocaleString("id-ID")}
@@ -101,7 +111,16 @@ function renderRoleSection(role: CanonicalRoleCode, data: DashboardData) {
             ))}
           </div>
         ) : (
-          <p className="rbac-meta">Tidak ada permintaan akun baru yang menunggu persetujuan.</p>
+          <div className="empty-state">
+            <span className="empty-state-icon" aria-hidden="true">
+              <LayersIcon size={18} />
+            </span>
+            <p className="empty-state-title">Tidak ada permintaan akun pending</p>
+            <p className="empty-state-copy">
+              Semua permintaan akses terbaru sudah ditinjau. Anda dapat mengelola peran akun yang
+              aktif kapan saja.
+            </p>
+          </div>
         )}
 
         <div className="admin-inline">
@@ -125,12 +144,13 @@ function renderRoleSection(role: CanonicalRoleCode, data: DashboardData) {
             <p className="rbac-meta">{ROLE_META.admin.description}</p>
           </div>
           <Link className="auth-button admin-btn-sm" href="/workspace">
-            Buka Workspace Operasional
+            <span>Buka Workspace Operasional</span>
+            <ArrowRightIcon size={15} />
           </Link>
         </div>
 
         <div className="kpi-grid">
-          <div className="kpi-card">
+          <div className="kpi-card kpi-card-primary">
             <span className="kpi-label">Proyek Aktif</span>
             <strong className="kpi-value">{data.activeProjectsCount}</strong>
           </div>
@@ -140,11 +160,11 @@ function renderRoleSection(role: CanonicalRoleCode, data: DashboardData) {
               {data.activeSessionsCount} / {data.draftSessionsCount}
             </strong>
           </div>
-          <div className="kpi-card">
+          <div className="kpi-card kpi-card-success">
             <span className="kpi-label">Penugasan Terbit</span>
             <strong className="kpi-value">{data.publishedAssignmentsCount}</strong>
           </div>
-          <div className="kpi-card">
+          <div className={`kpi-card ${data.openConflictsCount > 0 ? "kpi-card-warn" : ""}`}>
             <span className="kpi-label">Konflik Serial Terbuka</span>
             <strong className="kpi-value">{data.openConflictsCount}</strong>
           </div>
@@ -168,12 +188,13 @@ function renderRoleSection(role: CanonicalRoleCode, data: DashboardData) {
             <p className="rbac-meta">{ROLE_META.korlap.description}</p>
           </div>
           <Link className="auth-button admin-btn-sm" href="/operations">
-            Kelola Absensi &amp; Laporan
+            <span>Kelola Absensi &amp; Laporan</span>
+            <ArrowRightIcon size={15} />
           </Link>
         </div>
 
         <div className="kpi-grid">
-          <div className="kpi-card">
+          <div className="kpi-card kpi-card-primary">
             <span className="kpi-label">Sesi Aktif</span>
             <strong className="kpi-value">{data.activeSessionsCount}</strong>
           </div>
@@ -181,11 +202,11 @@ function renderRoleSection(role: CanonicalRoleCode, data: DashboardData) {
             <span className="kpi-label">Klaim Unit Aktif</span>
             <strong className="kpi-value">{data.activeClaimsCount}</strong>
           </div>
-          <div className="kpi-card">
+          <div className={`kpi-card ${data.unverifiedAttendanceCount > 0 ? "kpi-card-warn" : ""}`}>
             <span className="kpi-label">Absensi Perlu Verifikasi</span>
             <strong className="kpi-value">{data.unverifiedAttendanceCount}</strong>
           </div>
-          <div className="kpi-card">
+          <div className={`kpi-card ${data.pendingAbortsCount > 0 ? "kpi-card-warn" : ""}`}>
             <span className="kpi-label">Permintaan Pembatalan Pending</span>
             <strong className="kpi-value">{data.pendingAbortsCount}</strong>
           </div>
@@ -212,12 +233,13 @@ function renderRoleSection(role: CanonicalRoleCode, data: DashboardData) {
             <p className="rbac-meta">{ROLE_META.inspector.description}</p>
           </div>
           <Link className="auth-button admin-btn-sm" href="/inspections">
-            Scan SN &amp; Mulai Inspeksi
+            <QrCodeIcon size={16} />
+            <span>Scan SN &amp; Mulai Inspeksi</span>
           </Link>
         </div>
 
         <div className="kpi-grid">
-          <div className="kpi-card">
+          <div className="kpi-card kpi-card-primary">
             <span className="kpi-label">Penugasan Aktif</span>
             <strong className="kpi-value">{data.publishedAssignmentsCount}</strong>
           </div>
@@ -229,7 +251,7 @@ function renderRoleSection(role: CanonicalRoleCode, data: DashboardData) {
             <span className="kpi-label">Draft Inspeksi</span>
             <strong className="kpi-value">{data.draftInspectionsCount}</strong>
           </div>
-          <div className="kpi-card">
+          <div className={`kpi-card ${data.returnedInspectionsCount > 0 ? "kpi-card-warn" : ""}`}>
             <span className="kpi-label">Perlu Perbaikan (Returned)</span>
             <strong className="kpi-value">{data.returnedInspectionsCount}</strong>
           </div>
@@ -241,15 +263,9 @@ function renderRoleSection(role: CanonicalRoleCode, data: DashboardData) {
               <article key={item.id} className="admin-item">
                 <div className="admin-item-header">
                   <strong>
-                    {item.instrumentType} · SN {item.serial}
+                    {item.instrumentType} · <span className="mono">SN {item.serial}</span>
                   </strong>
-                  <span
-                    className={`status-badge ${
-                      item.status === "RETURNED" ? "status-badge-rejected" : "status-badge-pending"
-                    }`}
-                  >
-                    {item.status} · rev {item.revisionNo}
-                  </span>
+                  <StatusBadge status={item.status} suffix={`· rev ${item.revisionNo}`} />
                 </div>
                 <p className="rbac-meta">
                   Diperbarui: {new Date(item.updatedAt).toLocaleString("id-ID")}
@@ -258,9 +274,19 @@ function renderRoleSection(role: CanonicalRoleCode, data: DashboardData) {
             ))}
           </div>
         ) : (
-          <p className="rbac-meta">
-            Belum ada unit aktif yang sedang Anda periksa. Buka halaman Inspeksi untuk scan QR/Barcode atau input SN.
-          </p>
+          <div className="empty-state">
+            <span className="empty-state-icon" aria-hidden="true">
+              <QrCodeIcon size={18} />
+            </span>
+            <p className="empty-state-title">Belum ada unit aktif yang sedang diperiksa</p>
+            <p className="empty-state-copy">
+              Buka halaman Inspeksi untuk memindai QR/Barcode atau menginput Nomor Seri unit di
+              lapangan.
+            </p>
+            <Link className="auth-button admin-btn-sm" href="/inspections">
+              Mulai Scan Unit
+            </Link>
+          </div>
         )}
       </section>
     );
@@ -275,16 +301,17 @@ function renderRoleSection(role: CanonicalRoleCode, data: DashboardData) {
             <p className="rbac-meta">{ROLE_META.reviewer.description}</p>
           </div>
           <Link className="auth-button admin-btn-sm" href="/inspections">
-            Buka Antrean Review
+            <ClipboardCheckIcon size={16} />
+            <span>Buka Antrean Review</span>
           </Link>
         </div>
 
         <div className="kpi-grid">
-          <div className="kpi-card">
+          <div className={`kpi-card ${data.submittedInspectionsCount > 0 ? "kpi-card-warn" : ""}`}>
             <span className="kpi-label">Menunggu Review (Submitted)</span>
             <strong className="kpi-value">{data.submittedInspectionsCount}</strong>
           </div>
-          <div className="kpi-card">
+          <div className="kpi-card kpi-card-success">
             <span className="kpi-label">Sudah Disetujui</span>
             <strong className="kpi-value">{data.approvedInspectionsCount}</strong>
           </div>
@@ -304,11 +331,9 @@ function renderRoleSection(role: CanonicalRoleCode, data: DashboardData) {
               <article key={item.id} className="admin-item">
                 <div className="admin-item-header">
                   <strong>
-                    {item.instrumentType} · SN {item.serial}
+                    {item.instrumentType} · <span className="mono">SN {item.serial}</span>
                   </strong>
-                  <span className="status-badge status-badge-pending">
-                    SUBMITTED · rev {item.revisionNo}
-                  </span>
+                  <StatusBadge status="SUBMITTED" suffix={`· rev ${item.revisionNo}`} />
                 </div>
                 <p className="rbac-meta">
                   Masuk review: {new Date(item.updatedAt).toLocaleString("id-ID")}
@@ -317,7 +342,15 @@ function renderRoleSection(role: CanonicalRoleCode, data: DashboardData) {
             ))}
           </div>
         ) : (
-          <p className="rbac-meta">Tidak ada hasil inspeksi berstatus SUBMITTED yang menunggu tinjauan saat ini.</p>
+          <div className="empty-state">
+            <span className="empty-state-icon" aria-hidden="true">
+              <ClipboardCheckIcon size={18} />
+            </span>
+            <p className="empty-state-title">Antrean review bersih</p>
+            <p className="empty-state-copy">
+              Tidak ada hasil inspeksi berstatus Menunggu Review yang perlu ditinjau saat ini.
+            </p>
+          </div>
         )}
 
         <div className="admin-inline">
@@ -337,16 +370,17 @@ function renderRoleSection(role: CanonicalRoleCode, data: DashboardData) {
           <p className="rbac-meta">{ROLE_META.print_officer.description}</p>
         </div>
         <Link className="auth-button admin-btn-sm" href="/operations">
-          Unduh &amp; Cetak Dokumen
+          <FileTextIcon size={16} />
+          <span>Unduh &amp; Cetak Dokumen</span>
         </Link>
       </div>
 
       <div className="kpi-grid">
-        <div className="kpi-card">
+        <div className="kpi-card kpi-card-primary">
           <span className="kpi-label">Unit Disetujui (Siap PDF)</span>
           <strong className="kpi-value">{data.approvedInspectionsCount}</strong>
         </div>
-        <div className="kpi-card">
+        <div className="kpi-card kpi-card-success">
           <span className="kpi-label">Dokumen Versi Aktif</span>
           <strong className="kpi-value">{data.currentDocsCount}</strong>
         </div>
@@ -366,11 +400,9 @@ function renderRoleSection(role: CanonicalRoleCode, data: DashboardData) {
             <article key={item.id} className="admin-item">
               <div className="admin-item-header">
                 <strong>
-                  {item.instrumentType} · SN {item.serial}
+                  {item.instrumentType} · <span className="mono">SN {item.serial}</span>
                 </strong>
-                <span className="status-badge status-badge-approved">
-                  APPROVED · rev {item.revisionNo}
-                </span>
+                <StatusBadge status="APPROVED" suffix={`· rev ${item.revisionNo}`} />
               </div>
               <p className="rbac-meta">
                 Disetujui: {new Date(item.updatedAt).toLocaleString("id-ID")}
@@ -379,7 +411,15 @@ function renderRoleSection(role: CanonicalRoleCode, data: DashboardData) {
           ))}
         </div>
       ) : (
-        <p className="rbac-meta">Belum ada inspeksi berstatus APPROVED untuk diterbitkan PDF.</p>
+        <div className="empty-state">
+          <span className="empty-state-icon" aria-hidden="true">
+            <FileTextIcon size={18} />
+          </span>
+          <p className="empty-state-title">Belum ada unit siap cetak PDF</p>
+          <p className="empty-state-copy">
+            Unit yang telah disetujui Reviewer akan muncul di sini untuk diterbitkan dokumen PDF-nya.
+          </p>
+        </div>
       )}
 
       {data.currentDocs.length > 0 ? (
@@ -388,9 +428,9 @@ function renderRoleSection(role: CanonicalRoleCode, data: DashboardData) {
             <article key={doc.id} className="admin-item">
               <div className="admin-item-header">
                 <strong>
-                  {doc.documentType} v{doc.versionNo}
+                  {doc.documentType} <span className="mono">v{doc.versionNo}</span>
                 </strong>
-                <span className="status-badge status-badge-approved">SIAP CETAK</span>
+                <StatusBadge status="READY" label="Siap Cetak" />
               </div>
               <p className="rbac-meta">
                 Dibuat: {new Date(doc.generatedAt).toLocaleString("id-ID")}
@@ -434,19 +474,23 @@ export function RoleDashboard({ data }: { data: DashboardData }) {
 
   if (data.activeRoles.length === 0) {
     return (
-      <section className="admin-panel" aria-label="Menunggu penetapan peran">
-        <h2>Akun Disetujui — Menunggu Penetapan Peran</h2>
-        <p className="rbac-meta">
-          Akun Anda atas nama <strong>{data.userName}</strong> sudah disetujui, namun belum memiliki peran
-          operasional aktif. Hubungi Super Admin untuk menetapkan peran dan cakupan proyek Anda.
-        </p>
-        <div className="admin-inline">
-          <Link className="auth-button auth-button-secondary admin-btn-sm" href="/auth/pending">
-            Lihat Status Akun
-          </Link>
-          <Link className="auth-button auth-button-secondary admin-btn-sm" href="/notifications">
-            Buka Notifikasi ({data.unreadNotifications})
-          </Link>
+      <section className="admin-section" aria-label="Menunggu penetapan peran">
+        <div className="admin-panel">
+          <h2>Akun Disetujui — Menunggu Penetapan Peran</h2>
+          <p className="rbac-meta">
+            Akun Anda atas nama <strong>{data.userName}</strong> sudah disetujui, namun belum
+            memiliki peran operasional aktif. Hubungi Super Admin untuk menetapkan peran dan cakupan
+            proyek Anda.
+          </p>
+          <div className="admin-inline">
+            <Link className="auth-button auth-button-secondary admin-btn-sm" href="/auth/pending">
+              Lihat Status Akun
+            </Link>
+            <Link className="auth-button auth-button-secondary admin-btn-sm" href="/notifications">
+              <BellIcon size={15} />
+              <span>Buka Notifikasi ({data.unreadNotifications})</span>
+            </Link>
+          </div>
         </div>
       </section>
     );
@@ -460,24 +504,29 @@ export function RoleDashboard({ data }: { data: DashboardData }) {
             <h2>Selamat datang, {data.userName}</h2>
             <p className="rbac-meta">
               {isMultiRole
-                ? `Anda memiliki ${data.activeRoles.length} peran aktif. Pilih tampilan tugas di bawah ini.`
+                ? `Anda memiliki ${data.activeRoles.length} peran aktif. Pilih tampilan peran di bawah ini.`
                 : `Menampilkan ringkasan tugas untuk peran ${ROLE_META[data.activeRoles[0]].label}.`}
             </p>
           </div>
           <Link className="auth-button auth-button-secondary admin-btn-sm" href="/notifications">
-            Notifikasi Belum Dibaca ({data.unreadNotifications})
+            <BellIcon size={15} />
+            <span>Notifikasi ({data.unreadNotifications})</span>
           </Link>
         </div>
 
+        <div className="admin-inline" aria-label="Daftar peran aktif">
+          {data.activeRoles.map((role) => (
+            <StatusBadge key={role} status="ACTIVE" label={ROLE_META[role].shortLabel} />
+          ))}
+        </div>
+
         {isMultiRole ? (
-          <div className="admin-inline" role="tablist" aria-label="Pilih Tampilan Peran">
+          <div className="segmented-tabs" role="tablist" aria-label="Pilih Tampilan Peran">
             <button
               type="button"
               role="tab"
               aria-selected={selectedTab === "all"}
-              className={`auth-button admin-btn-sm ${
-                selectedTab === "all" ? "" : "auth-button-secondary"
-              }`}
+              className={`segmented-tab ${selectedTab === "all" ? "segmented-tab-active" : ""}`}
               onClick={() => setSelectedTab("all")}
             >
               Ringkasan Semua Peran
@@ -488,9 +537,7 @@ export function RoleDashboard({ data }: { data: DashboardData }) {
                 type="button"
                 role="tab"
                 aria-selected={selectedTab === role}
-                className={`auth-button admin-btn-sm ${
-                  selectedTab === role ? "" : "auth-button-secondary"
-                }`}
+                className={`segmented-tab ${selectedTab === role ? "segmented-tab-active" : ""}`}
                 onClick={() => setSelectedTab(role)}
               >
                 {ROLE_META[role].shortLabel}
@@ -506,7 +553,7 @@ export function RoleDashboard({ data }: { data: DashboardData }) {
             <article key={role} className="admin-panel">
               <div className="admin-item-header">
                 <h3>{ROLE_META[role].label}</h3>
-                <span className="status-badge status-badge-approved">PERAN AKTIF</span>
+                <StatusBadge status="ACTIVE" label="Peran Aktif" />
               </div>
               <p className="rbac-meta">{ROLE_META[role].description}</p>
               <p className="rbac-meta">
@@ -524,7 +571,8 @@ export function RoleDashboard({ data }: { data: DashboardData }) {
                   className="auth-button auth-button-secondary admin-btn-sm"
                   href={ROLE_META[role].primaryHref}
                 >
-                  {ROLE_META[role].primaryCta}
+                  <span>{ROLE_META[role].primaryCta}</span>
+                  <ArrowRightIcon size={14} />
                 </Link>
               </div>
             </article>
