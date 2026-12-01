@@ -22,6 +22,12 @@ import { StatusBadge } from "@/components/ui/status-badge";
 import { ALLOWED_EVIDENCE_MIMES, MAX_EVIDENCE_BYTES } from "@/lib/api/inspection-validators";
 import { getRoleCapabilities, type CanonicalRoleCode } from "@/lib/auth/roles";
 import {
+  compareSerialReading,
+  getSerialCheckpointMeta,
+  type SerialCheckpointKey
+} from "@/lib/inspections/instrument-presets";
+import { extractSerialCandidates } from "@/lib/inspections/serial-ocr";
+import {
   enqueueDraftOperation,
   getDefaultOfflineQueueStore,
   loadStoredDeviceBinding,
@@ -146,6 +152,8 @@ type AssignmentRow = {
   id: string;
   project_id: string;
   session_id: string;
+  location_id?: string;
+  team_id?: string;
   instrument_id: string;
   instrument_version_id: string;
   status: string;
@@ -165,6 +173,49 @@ type UnitRow = {
   serial_normalized: string | null;
 };
 
+type ProjectRow = {
+  id: string;
+  code: string;
+  name: string;
+  status: string;
+};
+
+type SessionRow = {
+  id: string;
+  project_id: string;
+  code: string;
+  status: string;
+  starts_at: string;
+  ends_at: string;
+};
+
+type LocationRow = {
+  id: string;
+  project_id: string;
+  code: string;
+  name: string;
+};
+
+type TeamRow = {
+  id: string;
+  project_id: string;
+  code: string;
+  name: string;
+};
+
+type TargetPlanRow = {
+  id: string;
+  session_id: string;
+  status: string;
+};
+
+type TargetAllocationRow = {
+  target_plan_id: string;
+  assignment_id: string;
+  target_date: string;
+  quantity: number;
+};
+
 type InspectionsPanelProps = {
   activeRoles?: CanonicalRoleCode[];
   inspections: InspectionRow[];
@@ -182,6 +233,12 @@ type InspectionsPanelProps = {
   assignments: AssignmentRow[];
   instruments: InstrumentRow[];
   units: UnitRow[];
+  projects?: ProjectRow[];
+  sessions?: SessionRow[];
+  locations?: LocationRow[];
+  teams?: TeamRow[];
+  targetPlans?: TargetPlanRow[];
+  targetAllocations?: TargetAllocationRow[];
 };
 
 const ALLOWED_MIME_SET = new Set<string>(ALLOWED_EVIDENCE_MIMES);
@@ -204,6 +261,7 @@ function buildInitialDraftState(
   inspections: InspectionRow[],
   checklistSections: ChecklistSectionRow[],
   checklistItems: ChecklistItemRow[],
+  specFields: SpecFieldRow[],
   draftContexts: DraftContextRow[]
 ) {
   const notesMap: Record<string, string> = {};
@@ -240,9 +298,62 @@ function buildInitialDraftState(
       }
     }
     checklistMap[insp.id] = existingCl;
+
+    const existingSp = { ...(specsMap[insp.id] ?? {}) };
+    for (const sf of specFields) {
+      if (sf.instrument_version_id !== insp.instrument_version_id) continue;
+      if (
+        existingSp[sf.id] === undefined &&
+        sf.expected_value &&
+        sf.expected_value.trim() !== "" &&
+        sf.expected_value.trim() !== "-"
+      ) {
+        existingSp[sf.id] = sf.expected_value;
+      }
+    }
+    specsMap[insp.id] = existingSp;
   }
 
   return { notesMap, checklistMap, specsMap };
+}
+
+async function detectImageSerialCandidate(file: File): Promise<string | null> {
+  if (!file.type.startsWith("image/")) return null;
+  try {
+    const bitmap = await createImageBitmap(file);
+    const maxWidth = 1280;
+    const scale = bitmap.width > maxWidth ? maxWidth / bitmap.width : 1;
+    const width = Math.max(1, Math.round(bitmap.width * scale));
+    const height = Math.max(1, Math.round(bitmap.height * scale));
+    const canvas = document.createElement("canvas");
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) {
+      bitmap.close();
+      return null;
+    }
+    ctx.drawImage(bitmap, 0, 0, width, height);
+    bitmap.close();
+
+    const imageData = ctx.getImageData(0, 0, width, height);
+    const data = imageData.data;
+    for (let i = 0; i < data.length; i += 4) {
+      const lum = 0.299 * data[i] + 0.587 * data[i + 1] + 0.114 * data[i + 2];
+      const stretched = Math.max(0, Math.min(255, (lum - 128) * 1.4 + 128));
+      data[i] = stretched;
+      data[i + 1] = stretched;
+      data[i + 2] = stretched;
+    }
+    ctx.putImageData(imageData, 0, 0);
+
+    const { recognize } = await import("tesseract.js");
+    const result = await recognize(canvas, "eng");
+    const candidates = extractSerialCandidates(result.data?.text ?? "");
+    return candidates[0] ?? null;
+  } catch {
+    return null;
+  }
 }
 
 export function InspectionsPanel({
@@ -261,13 +372,20 @@ export function InspectionsPanel({
   draftContexts,
   assignments,
   instruments,
-  units
+  units,
+  projects = [],
+  sessions = [],
+  locations = [],
+  teams = [],
+  targetPlans = [],
+  targetAllocations = []
 }: InspectionsPanelProps) {
   const caps = getRoleCapabilities(activeRoles ?? ["super_admin"]);
   const initialDrafts = buildInitialDraftState(
     inspections,
     checklistSections,
     checklistItems,
+    specFields,
     draftContexts
   );
   const router = useRouter();
@@ -283,8 +401,29 @@ export function InspectionsPanel({
     initialDrafts.specsMap
   );
   const [selectedTemplateByInsp, setSelectedTemplateByInsp] = useState<Record<string, string>>({});
-  const [scanAssignmentId, setScanAssignmentId] = useState(assignments[0]?.id ?? "");
+
+  const sessionById = new Map(sessions.map((s) => [s.id, s]));
+  const projectById = new Map(projects.map((p) => [p.id, p]));
+  const locationById = new Map(locations.map((l) => [l.id, l]));
+  const teamById = new Map(teams.map((t) => [t.id, t]));
+  const instrumentById = new Map(instruments.map((inst) => [inst.id, inst]));
+
+  const defaultAssignment =
+    assignments.find((a) => sessionById.get(a.session_id)?.status === "ACTIVE") ??
+    assignments[0];
+
+  const [scanAssignmentId, setScanAssignmentId] = useState(defaultAssignment?.id ?? "");
   const [scanSerial, setScanSerial] = useState("");
+  const [pendingScanConfirm, setPendingScanConfirm] = useState<{
+    serial: string;
+    source: "barcode" | "ocr";
+  } | null>(null);
+
+  // Per-unit 2-tab UI + 3-point serial verification state
+  const [activeTabByInsp, setActiveTabByInsp] = useState<Record<string, "docs" | "instrument">>({});
+  const [snSyncByInsp, setSnSyncByInsp] = useState<
+    Record<string, Partial<Record<SerialCheckpointKey, string>>>
+  >({});
 
   // List filter & accordion UX state
   const [searchQuery, setSearchQuery] = useState("");
@@ -339,7 +478,6 @@ export function InspectionsPanel({
 
   const inspectionById = new Map(inspections.map((i) => [i.id, i]));
   const unitById = new Map(units.map((u) => [u.id, u]));
-  const instrumentById = new Map(instruments.map((inst) => [inst.id, inst]));
 
   async function refreshOfflineQueue() {
     const ops = await getDefaultOfflineQueueStore().getAll();
@@ -364,6 +502,7 @@ export function InspectionsPanel({
 
     setBusyKey("scan-claim");
     setFeedback(null);
+    setPendingScanConfirm(null);
     try {
       // 1. CMD-022: Register or resolve existing canonical unit in this project
       const regRes = await fetch("/api/v1/units/register", {
@@ -428,13 +567,19 @@ export function InspectionsPanel({
         return;
       }
 
+      const claimedSn = regPayload.serial_normalized ?? rawSn;
       if (claimPayload?.inspection_id) {
-        setExpandedIds((prev) => ({ ...prev, [claimPayload.inspection_id as string]: true }));
+        const newInspId = claimPayload.inspection_id;
+        setExpandedIds((prev) => ({ ...prev, [newInspId]: true }));
+        setSnSyncByInsp((prev) => ({
+          ...prev,
+          [newInspId]: { ...(prev[newInspId] ?? {}), box: claimedSn }
+        }));
       }
       setScanSerial("");
       setFeedback({
         kind: "ok",
-        text: `SN ${regPayload.serial_normalized ?? rawSn} diklaim (${claimPayload?.status ?? "CLAIMED"}). Checklist siap untuk dokumentasi.`
+        text: `SN ${claimedSn} diklaim (${claimPayload?.status ?? "CLAIMED"}). Lanjutkan pengambilan dokumentasi foto & cek checklist.`
       });
       router.refresh();
     } catch {
@@ -508,14 +653,32 @@ export function InspectionsPanel({
       }
     }
 
+    for (const [k, v] of Object.entries(initialDrafts.checklistMap[inspectionId] ?? {})) {
+      if (v.trim() !== "") draft_checklist[k] = v.trim();
+    }
     const rawCl = checklistAnswers[inspectionId] ?? {};
     for (const [k, v] of Object.entries(rawCl)) {
       if (v.trim() !== "") draft_checklist[k] = v.trim();
     }
-    const rawSp = specValues[inspectionId] ?? {};
     const draft_specifications: Record<string, unknown> = {};
-    for (const [k, v] of Object.entries(rawSp)) {
+    if (insp) {
+      for (const sf of specFields) {
+        if (sf.instrument_version_id !== insp.instrument_version_id) continue;
+        if (sf.expected_value && sf.expected_value.trim() !== "" && sf.expected_value.trim() !== "-") {
+          draft_specifications[sf.id] = sf.expected_value.trim();
+        }
+      }
+    }
+    for (const [k, v] of Object.entries(initialDrafts.specsMap[inspectionId] ?? {})) {
       if (v.trim() !== "") draft_specifications[k] = v.trim();
+    }
+    const rawSp = specValues[inspectionId] ?? {};
+    for (const [k, v] of Object.entries(rawSp)) {
+      if (v.trim() !== "") {
+        draft_specifications[k] = v.trim();
+      } else {
+        delete draft_specifications[k];
+      }
     }
 
     const defectEntries = Object.entries(defectNotes[inspectionId] ?? {})
@@ -534,6 +697,131 @@ export function InspectionsPanel({
       .slice(0, 2000);
 
     return { draft_checklist, draft_specifications, combinedNote };
+  }
+
+  async function handleSaveAndSubmit(
+    insp: InspectionRow,
+    matchingSections: ChecklistSectionRow[],
+    matchingSpecs: SpecFieldRow[],
+    inspAssets: EvidenceAssetRow[],
+    reason: string
+  ) {
+    if (busyKey) return;
+    const { draft_checklist, draft_specifications, combinedNote } = buildDraftPayloads(insp.id);
+    const sectionIds = new Set(matchingSections.map((sec) => sec.id));
+    const inspItems = checklistItems.filter((item) => sectionIds.has(item.section_id));
+
+    const defectItems = inspItems.filter((item) => {
+      const val = draft_checklist[item.id];
+      return val === "FAIL" || val === "TIDAK";
+    });
+
+    const missingDefectCodes = defectItems
+      .filter((item) => !(defectNotes[insp.id]?.[item.id] ?? "").trim())
+      .map((item) => item.code);
+
+    if (missingDefectCodes.length > 0) {
+      setActiveTabByInsp((prev) => ({ ...prev, [insp.id]: "instrument" }));
+      setFeedback({
+        kind: "err",
+        text: `Item kekurangan (${missingDefectCodes.join(", ")}) wajib diisi keterangan kekurangannya sebelum Submit.`
+      });
+      return;
+    }
+
+    const finalizedAssetsCount = inspAssets.filter((a) => a.upload_status === "FINALIZED").length;
+    if (defectItems.length > 0 && finalizedAssetsCount === 0) {
+      setActiveTabByInsp((prev) => ({ ...prev, [insp.id]: "docs" }));
+      setFeedback({
+        kind: "err",
+        text: "Item bertanda Ada Kekurangan wajib melampirkan minimal 1 bukti foto/video terunggah sebelum Submit."
+      });
+      return;
+    }
+
+    const missingSpecs = matchingSpecs
+      .filter((sp) => sp.required && String(draft_specifications[sp.id] ?? "").trim() === "")
+      .map((sp) => sp.label);
+    if (missingSpecs.length > 0) {
+      setActiveTabByInsp((prev) => ({ ...prev, [insp.id]: "instrument" }));
+      setFeedback({
+        kind: "err",
+        text: `Spesifikasi wajib belum diisi: ${missingSpecs.slice(0, 3).join(", ")}.`
+      });
+      return;
+    }
+
+    setBusyKey(`sub-${insp.id}`);
+    setFeedback(null);
+    try {
+      const draftRes = await fetch("/api/v1/inspections/draft", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "idempotency-key": crypto.randomUUID()
+        },
+        body: JSON.stringify({
+          inspection_id: insp.id,
+          expected_row_version: insp.row_version,
+          draft_checklist,
+          draft_specifications,
+          notes: combinedNote || (draftNotes[insp.id] ?? "").trim() || "Pemeriksaan unit lengkap"
+        })
+      });
+      const draftPayload = (await draftRes.json().catch(() => null)) as
+        | { status?: string; row_version?: string; error?: { code?: string; message?: string } }
+        | null;
+
+      if (!draftRes.ok) {
+        setFeedback({
+          kind: "err",
+          text: `Penyimpanan draft sebelum submit ditolak (${draftPayload?.status ?? draftPayload?.error?.code ?? draftRes.status}): ${
+            draftPayload?.error?.message ?? "Periksa klaim aktif atau versi baris."
+          }`
+        });
+        return;
+      }
+
+      const freshRowVersion = String(draftPayload?.row_version ?? insp.row_version);
+      const subRes = await fetch("/api/v1/inspections/submit", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "idempotency-key": crypto.randomUUID()
+        },
+        body: JSON.stringify({
+          inspection_id: insp.id,
+          expected_row_version: freshRowVersion,
+          submit_reason: reason || null
+        })
+      });
+      const subPayload = (await subRes.json().catch(() => null)) as
+        | { status?: string; error?: { code?: string; message?: string } }
+        | null;
+
+      if (!subRes.ok) {
+        setFeedback({
+          kind: "err",
+          text: `Submit ditolak (${subPayload?.status ?? subPayload?.error?.code ?? subRes.status}): ${
+            subPayload?.error?.message ?? "Pastikan seluruh foto wajib sudah tersimpan dan klaim aktif."
+          }`
+        });
+        return;
+      }
+
+      setFeedback({
+        kind: "ok",
+        text: `Inspeksi berhasil disubmit (revisi baru dibuat) (${subPayload?.status ?? "SUBMITTED"}).`
+      });
+      router.refresh();
+    } catch {
+      setFeedback({
+        kind: "err",
+        text: "Koneksi server terputus saat submit. Gunakan antrean offline untuk mengamankan draft."
+      });
+    } finally {
+      setBusyKey(null);
+    }
   }
 
   async function handleEnqueueOfflineDraft(insp: InspectionRow) {
@@ -700,14 +988,15 @@ export function InspectionsPanel({
   async function handleUploadEvidence(
     insp: InspectionRow,
     file: File | null,
-    slotIdOverride?: string
+    slotIdOverride?: string,
+    slotCodeOverride?: string
   ) {
     if (!file || busyKey) return;
     const matchingSlots = evidenceSlots.filter(
       (s) => s.instrument_version_id === insp.instrument_version_id
     );
-    const slotId = slotIdOverride ?? matchingSlots[0]?.id;
-    if (!slotId) {
+    const targetSlot = matchingSlots.find((s) => s.id === slotIdOverride) ?? matchingSlots[0];
+    if (!targetSlot) {
       setFeedback({
         kind: "err",
         text: "Slot bukti instrumen tidak ditemukan untuk inspeksi ini."
@@ -726,10 +1015,15 @@ export function InspectionsPanel({
       return;
     }
 
+    const checkpointMeta = getSerialCheckpointMeta(slotCodeOverride ?? targetSlot.code);
+
     setBusyKey(`ev-${insp.id}`);
     setFeedback(null);
     try {
-      const arrayBuf = await file.arrayBuffer();
+      const [arrayBuf, detectedSn] = await Promise.all([
+        file.arrayBuffer(),
+        checkpointMeta ? detectImageSerialCandidate(file) : Promise.resolve(null)
+      ]);
       const digest = await sha256Hex(arrayBuf);
       const clientFileId = `web-${crypto.randomUUID()}`;
 
@@ -742,7 +1036,7 @@ export function InspectionsPanel({
         },
         body: JSON.stringify({
           inspection_id: insp.id,
-          slot_definition_id: slotId,
+          slot_definition_id: targetSlot.id,
           mime_type: file.type,
           byte_size: file.size,
           sha256: digest,
@@ -807,9 +1101,23 @@ export function InspectionsPanel({
         return;
       }
 
+      if (checkpointMeta && detectedSn) {
+        setSnSyncByInsp((prev) => ({
+          ...prev,
+          [insp.id]: {
+            ...(prev[insp.id] ?? {}),
+            [checkpointMeta.key]: detectedSn
+          }
+        }));
+      }
+
+      const ocrHint =
+        checkpointMeta && detectedSn
+          ? ` OCR ${checkpointMeta.label}: "${detectedSn}".`
+          : "";
       setFeedback({
         kind: "ok",
-        text: `Bukti berhasil diunggah & terverifikasi (${confirmPayload?.status ?? "FINALIZED"}).`
+        text: `Bukti berhasil diunggah & terverifikasi (${confirmPayload?.status ?? "FINALIZED"}).${ocrHint}`
       });
       router.refresh();
     } catch {
@@ -871,19 +1179,137 @@ export function InspectionsPanel({
     APPROVED: inspections.filter((i) => i.status === "APPROVED").length
   };
 
+  // Compute Active Session & Daily Team Target Context for selected assignment
+  const selectedAssignment =
+    assignments.find((a) => a.id === scanAssignmentId) ?? defaultAssignment ?? null;
+  const selectedProject = selectedAssignment
+    ? projectById.get(selectedAssignment.project_id)
+    : undefined;
+  const selectedSession = selectedAssignment
+    ? sessionById.get(selectedAssignment.session_id)
+    : undefined;
+  const selectedLocation =
+    selectedAssignment && selectedAssignment.location_id
+      ? locationById.get(selectedAssignment.location_id)
+      : undefined;
+  const selectedTeam =
+    selectedAssignment && selectedAssignment.team_id
+      ? teamById.get(selectedAssignment.team_id)
+      : undefined;
+  const selectedInstrument = selectedAssignment
+    ? instrumentById.get(selectedAssignment.instrument_id)
+    : undefined;
+
+  let dailyTargetMeta: {
+    label: string;
+    actual: number;
+    target: number;
+    percent: number;
+  } | null = null;
+  if (selectedAssignment) {
+    const publishedPlanIds = new Set(
+      targetPlans
+        .filter((tp) => tp.session_id === selectedAssignment.session_id)
+        .map((tp) => tp.id)
+    );
+    const sessionAllocs = targetAllocations.filter(
+      (al) =>
+        publishedPlanIds.has(al.target_plan_id) &&
+        (!selectedAssignment.id || al.assignment_id === selectedAssignment.id)
+    );
+    const fallbackAllocs =
+      sessionAllocs.length > 0
+        ? sessionAllocs
+        : targetAllocations.filter((al) => publishedPlanIds.has(al.target_plan_id));
+    const todayJakarta = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Jakarta" });
+    const todayAllocs = fallbackAllocs.filter((al) => al.target_date === todayJakarta);
+    const useTotal = todayAllocs.length === 0;
+    const targetQty = (useTotal ? fallbackAllocs : todayAllocs).reduce(
+      (sum, al) => sum + Number(al.quantity || 0),
+      0
+    );
+    if (targetQty > 0) {
+      const actualDone = inspections.filter(
+        (i) =>
+          i.session_id === selectedAssignment.session_id &&
+          (i.status === "SUBMITTED" || i.status === "APPROVED")
+      ).length;
+      dailyTargetMeta = {
+        label: useTotal ? "Target Sesi Tim" : `Target Harian Tim (${todayJakarta})`,
+        actual: actualDone,
+        target: targetQty,
+        percent: Math.min(100, Math.round((actualDone / targetQty) * 100))
+      };
+    }
+  }
+
   return (
     <div className="admin-section">
       <FeedbackBanner feedback={feedback} onDismiss={() => setFeedback(null)} />
 
       {caps.canInspectField ? (
         <>
+          {selectedAssignment ? (
+            <section
+              className="session-context-card"
+              aria-label="Konteks Sesi Aktif dan Target Tim"
+            >
+              <div className="admin-item-header">
+                <div>
+                  <strong>
+                    Sesi Aktif:{" "}
+                    <span className="mono">
+                      {selectedProject?.code ?? "PRJ"} · {selectedSession?.code ?? "SES"}
+                    </span>
+                  </strong>
+                  <p className="rbac-meta">
+                    Lokasi:{" "}
+                    <strong>{selectedLocation?.name ?? selectedLocation?.code ?? "-"}</strong> ·
+                    Tim: <strong>{selectedTeam?.name ?? selectedTeam?.code ?? "-"}</strong> · Alat:{" "}
+                    <strong>
+                      {selectedInstrument
+                        ? `${selectedInstrument.code} — ${selectedInstrument.name}`
+                        : "-"}
+                    </strong>
+                  </p>
+                </div>
+                <StatusBadge status={selectedSession?.status ?? "ACTIVE"} />
+              </div>
+
+              {selectedSession?.starts_at && selectedSession?.ends_at ? (
+                <p className="rbac-meta">
+                  Jadwal: {new Date(selectedSession.starts_at).toLocaleString("id-ID")} —{" "}
+                  {new Date(selectedSession.ends_at).toLocaleString("id-ID")}
+                </p>
+              ) : null}
+
+              {dailyTargetMeta ? (
+                <div className="admin-list">
+                  <span className="rbac-meta">
+                    <strong>{dailyTargetMeta.label}:</strong>{" "}
+                    <span className="mono">
+                      {dailyTargetMeta.actual} / {dailyTargetMeta.target} unit (
+                      {dailyTargetMeta.percent}%)
+                    </span>
+                  </span>
+                  <div className="progress-bar-track" aria-hidden="true">
+                    <div
+                      className="progress-bar-fill"
+                      style={{ width: `${dailyTargetMeta.percent}%` }}
+                    />
+                  </div>
+                </div>
+              ) : null}
+            </section>
+          ) : null}
+
           <section className="admin-panel scanner-hero" aria-labelledby="scanner-heading">
             <div className="admin-item-header">
               <div>
                 <h2 id="scanner-heading">Scan QR / Input Serial Number → Klaim Unit</h2>
                 <p className="rbac-meta">
-                  Arahkan kamera ke QR/Barcode, baca teks OCR, atau ketik SN secara manual. Unit
-                  akan otomatis diklaim dan formulir pemeriksaan langsung terbuka.
+                  Buka kamera untuk memindai barcode/QR atau OCR label SN dus, cocokan dengan SN di
+                  dus, lalu mulai sesi dokumentasi dan checklist.
                 </p>
               </div>
               <StatusBadge status="ACTIVE" label="Scan Kamera / OCR" />
@@ -910,10 +1336,17 @@ export function InspectionsPanel({
                     onChange={(e) => setScanAssignmentId(e.target.value)}
                   >
                     {assignments.map((a) => {
+                      const proj = projectById.get(a.project_id);
+                      const sess = sessionById.get(a.session_id);
+                      const loc = a.location_id ? locationById.get(a.location_id) : undefined;
+                      const team = a.team_id ? teamById.get(a.team_id) : undefined;
                       const inst = instrumentById.get(a.instrument_id);
+                      const label = proj && sess
+                        ? `${proj.code} · ${sess.code} · ${loc?.name ?? loc?.code ?? "Lokasi"} · ${team?.name ?? "Tim"} (${inst?.code ?? "INST"})`
+                        : `${inst?.code ?? "INST"} · ${a.id.slice(0, 8)}… (${a.status})`;
                       return (
                         <option key={a.id} value={a.id}>
-                          {inst?.code ?? "INST"} · {a.id.slice(0, 8)}… ({a.status})
+                          {label}
                         </option>
                       );
                     })}
@@ -924,7 +1357,10 @@ export function InspectionsPanel({
                     className="inline-input scanner-sn-input"
                     type="text"
                     value={scanSerial}
-                    onChange={(e) => setScanSerial(e.target.value)}
+                    onChange={(e) => {
+                      setScanSerial(e.target.value);
+                      if (pendingScanConfirm) setPendingScanConfirm(null);
+                    }}
                     placeholder="Scan atau ketik SN unit (mis. 3TB75B...)"
                   />
 
@@ -942,16 +1378,52 @@ export function InspectionsPanel({
                 <SerialScanner
                   onDetected={(detectedSn, source) => {
                     setScanSerial(detectedSn);
-                    if (source === "barcode") {
-                      void handleScanRegisterAndClaim(detectedSn);
-                    } else {
-                      setFeedback({
-                        kind: "ok",
-                        text: `OCR membaca SN "${detectedSn}". Periksa kesesuaian SN di kotak input lalu tekan Cek SN & Klaim Unit.`
-                      });
-                    }
+                    setPendingScanConfirm({ serial: detectedSn, source });
+                    setFeedback({
+                      kind: "ok",
+                      text: `Hasil ${source === "barcode" ? "QR/Barcode" : "OCR"} terbaca: "${detectedSn}". Pastikan sama dengan SN di dus sebelum mengklaim unit.`
+                    });
                   }}
                 />
+
+                {pendingScanConfirm ? (
+                  <div className="scan-confirm-box" role="region" aria-label="Konfirmasi SN Dus">
+                    <div className="admin-item-header">
+                      <div>
+                        <span className="rbac-meta">
+                          Hasil {pendingScanConfirm.source === "barcode" ? "Scan Barcode/QR" : "Baca OCR"}:
+                        </span>
+                        <div className="scan-confirm-sn">{pendingScanConfirm.serial}</div>
+                      </div>
+                      <StatusBadge status="PENDING" label="Periksa SN Dus" />
+                    </div>
+                    <p className="rbac-meta">
+                      Pastikan Nomor Seri di atas <strong>sama persis</strong> dengan stiker SN pada
+                      dus kemasan sebelum memulai dokumentasi.
+                    </p>
+                    <div className="admin-inline">
+                      <button
+                        type="button"
+                        className="auth-button admin-btn-sm"
+                        disabled={busyKey !== null}
+                        onClick={() =>
+                          void handleScanRegisterAndClaim(pendingScanConfirm.serial)
+                        }
+                      >
+                        <CheckCircleIcon size={15} />
+                        <span>Ya, SN Dus Sama — Klaim &amp; Mulai Inspeksi</span>
+                      </button>
+                      <button
+                        type="button"
+                        className="auth-button auth-button-secondary admin-btn-sm"
+                        disabled={busyKey !== null}
+                        onClick={() => setPendingScanConfirm(null)}
+                      >
+                        Ulangi / Ubah Manual
+                      </button>
+                    </div>
+                  </div>
+                ) : null}
               </div>
             )}
           </section>
@@ -1184,10 +1656,35 @@ export function InspectionsPanel({
               const matchingSpecs = specFields.filter(
                 (f) => f.instrument_version_id === insp.instrument_version_id
               );
+              const sectionIds = new Set(matchingSections.map((s) => s.id));
+              const inspItems = checklistItems.filter((it) => sectionIds.has(it.section_id));
+              const defectCount = inspItems.filter((it) => {
+                const v = checklistAnswers[insp.id]?.[it.id];
+                return v === "FAIL" || v === "TIDAK";
+              }).length;
+
+              const requiredSlots = matchingSlots.filter((s) => s.required);
+              const finalizedSlotIds = new Set(
+                inspAssets.filter((a) => a.upload_status === "FINALIZED").map((a) => a.slot_definition_id)
+              );
+              const requiredFilledCount = requiredSlots.filter((s) =>
+                finalizedSlotIds.has(s.id)
+              ).length;
+              const requiredPercent =
+                requiredSlots.length > 0
+                  ? Math.round((requiredFilledCount / requiredSlots.length) * 100)
+                  : 100;
+
+              const checkpointSlots = matchingSlots
+                .map((s) => ({ slot: s, meta: getSerialCheckpointMeta(s.code) }))
+                .filter((x): x is { slot: EvidenceSlotRow; meta: NonNullable<ReturnType<typeof getSerialCheckpointMeta>> } => x.meta !== null);
+
               const unitRow = unitById.get(insp.unit_id);
               const unitDisplay =
                 unitRow?.serial_normalized ?? unitRow?.serial_raw ?? insp.unit_id.slice(0, 8);
               const isExpanded = Boolean(expandedIds[insp.id]);
+              const activeTab =
+                activeTabByInsp[insp.id] ?? (matchingSlots.length > 0 ? "docs" : "instrument");
 
               return (
                 <article
@@ -1216,7 +1713,9 @@ export function InspectionsPanel({
                         suffix={`· rev ${insp.current_revision_no}`}
                       />
                       <span className="status-badge status-badge-neutral">
-                        {inspAssets.length} Bukti
+                        {requiredSlots.length > 0
+                          ? `${requiredFilledCount}/${requiredSlots.length} Foto`
+                          : `${inspAssets.length} Bukti`}
                       </span>
                       <span className={`insp-chevron ${isExpanded ? "insp-chevron-open" : ""}`}>
                         <ChevronDownIcon size={17} />
@@ -1235,183 +1734,425 @@ export function InspectionsPanel({
 
                       {editable && caps.canInspectField ? (
                         <div className="admin-list">
-                          {matchingSections.map((sec) => {
-                            const secItems = checklistItems.filter(
-                              (it) => it.section_id === sec.id
-                            );
-                            return (
-                              <div key={sec.id} className="checklist-group">
-                                <div className="admin-item-header">
-                                  <strong>
-                                    {sec.code} — {sec.label}
-                                  </strong>
-                                  <span className="rbac-meta">
-                                    Standar terisi baik; tandai bila ada kekurangan
-                                  </span>
-                                </div>
+                          <div
+                            className="segmented-tabs"
+                            role="tablist"
+                            aria-label={`Tahap pemeriksaan SN ${unitDisplay}`}
+                          >
+                            <button
+                              type="button"
+                              role="tab"
+                              aria-selected={activeTab === "docs"}
+                              className={`segmented-tab ${
+                                activeTab === "docs" ? "segmented-tab-active" : ""
+                              }`}
+                              onClick={() =>
+                                setActiveTabByInsp((prev) => ({ ...prev, [insp.id]: "docs" }))
+                              }
+                            >
+                              Dokumentasi &amp; SN ({requiredFilledCount}/{requiredSlots.length || inspAssets.length})
+                            </button>
+                            <button
+                              type="button"
+                              role="tab"
+                              aria-selected={activeTab === "instrument"}
+                              className={`segmented-tab ${
+                                activeTab === "instrument" ? "segmented-tab-active" : ""
+                              }`}
+                              onClick={() =>
+                                setActiveTabByInsp((prev) => ({ ...prev, [insp.id]: "instrument" }))
+                              }
+                            >
+                              Instrumen &amp; Checklist
+                              {defectCount > 0 ? ` (${defectCount} Kekurangan)` : ""}
+                            </button>
+                          </div>
 
-                                {secItems.map((item) => {
-                                  const isBoolLike =
-                                    item.answer_type === "PASS_FAIL" ||
-                                    item.answer_type === "YES_NO";
-                                  const okValue = item.answer_type === "YES_NO" ? "YA" : "PASS";
-                                  const failValue =
-                                    item.answer_type === "YES_NO" ? "TIDAK" : "FAIL";
-                                  const currentVal =
-                                    checklistAnswers[insp.id]?.[item.id] ??
-                                    (isBoolLike ? okValue : "");
-                                  const isChecked = isBoolLike && currentVal !== failValue;
-
-                                  return (
-                                    <div key={item.id} className="admin-list">
-                                      <div className="checklist-row">
-                                        <span className="rbac-meta">
-                                          <strong>{item.label}</strong>
-                                          {item.required ? " *" : ""}
-                                        </span>
-
-                                        {isBoolLike ? (
-                                          <div
-                                            className="check-toggle-group"
-                                            role="group"
-                                            aria-label={item.label}
-                                          >
-                                            <button
-                                              type="button"
-                                              className={`check-toggle-btn ${
-                                                isChecked ? "check-toggle-ok" : ""
-                                              }`}
-                                              aria-pressed={isChecked}
-                                              onClick={() =>
-                                                setChecklistAnswers((prev) => ({
-                                                  ...prev,
-                                                  [insp.id]: {
-                                                    ...(prev[insp.id] ?? {}),
-                                                    [item.id]: okValue
-                                                  }
-                                                }))
+                          {activeTab === "docs" ? (
+                            <div className="admin-list" role="tabpanel" aria-label="Dokumentasi dan Sinkronisasi SN">
+                              {checkpointSlots.length > 0 ? (
+                                <div className="checklist-group">
+                                  <div className="admin-item-header">
+                                    <strong>Sinkronisasi Serial Number ({checkpointSlots.length} Titik)</strong>
+                                    <span className="rbac-meta">
+                                      SN Klaim: <span className="mono">{unitDisplay}</span>
+                                    </span>
+                                  </div>
+                                  <p className="rbac-meta">
+                                    Saat foto SN diunggah, sistem otomatis membaca OCR dan mencocokkannya dengan SN klaim unit (dapat dikoreksi manual bila label buram).
+                                  </p>
+                                  <div className="sn-sync-grid">
+                                    {checkpointSlots.map(({ slot, meta }) => {
+                                      const reading =
+                                        snSyncByInsp[insp.id]?.[meta.key] ??
+                                        (meta.key === "box" && finalizedSlotIds.has(slot.id)
+                                          ? unitDisplay
+                                          : "");
+                                      const matchState = compareSerialReading(unitDisplay, reading);
+                                      return (
+                                        <div
+                                          key={slot.id}
+                                          className={`sn-sync-item ${
+                                            matchState === "MATCH"
+                                              ? "sn-sync-match"
+                                              : matchState === "MISMATCH"
+                                                ? "sn-sync-mismatch"
+                                                : ""
+                                          }`}
+                                        >
+                                          <div className="admin-item-header">
+                                            <span className="rbac-meta">
+                                              <strong>{meta.label}</strong>
+                                            </span>
+                                            <StatusBadge
+                                              status={
+                                                matchState === "MATCH"
+                                                  ? "VERIFIED"
+                                                  : matchState === "MISMATCH"
+                                                    ? "CONFLICT"
+                                                    : "PENDING"
                                               }
-                                            >
-                                              ✓ {okValue} (Baik)
-                                            </button>
-                                            <button
-                                              type="button"
-                                              className={`check-toggle-btn ${
-                                                !isChecked ? "check-toggle-fail" : ""
-                                              }`}
-                                              aria-pressed={!isChecked}
-                                              onClick={() =>
-                                                setChecklistAnswers((prev) => ({
-                                                  ...prev,
-                                                  [insp.id]: {
-                                                    ...(prev[insp.id] ?? {}),
-                                                    [item.id]: failValue
-                                                  }
-                                                }))
+                                              label={
+                                                matchState === "MATCH"
+                                                  ? "Cocok"
+                                                  : matchState === "MISMATCH"
+                                                    ? "Berbeda"
+                                                    : "Belum Dicek"
                                               }
-                                            >
-                                              ✕ Ada Kekurangan
-                                            </button>
+                                            />
                                           </div>
-                                        ) : (
                                           <input
-                                            id={`ci-${insp.id}-${item.id}`}
-                                            aria-label={item.label}
-                                            className="inline-input"
-                                            type={item.answer_type === "NUMBER" ? "number" : "text"}
-                                            value={currentVal}
-                                            onChange={(e) =>
-                                              setChecklistAnswers((prev) => ({
-                                                ...prev,
-                                                [insp.id]: {
-                                                  ...(prev[insp.id] ?? {}),
-                                                  [item.id]: e.target.value
-                                                }
-                                              }))
-                                            }
-                                            placeholder="Isi jawaban"
-                                          />
-                                        )}
-                                      </div>
-
-                                      {isBoolLike && !isChecked ? (
-                                        <div className="defect-callout">
-                                          <label
-                                            htmlFor={`def-${insp.id}-${item.id}`}
-                                            className="rbac-meta"
-                                          >
-                                            <strong>Wajib:</strong> Jelaskan kekurangan/kerusakan{" "}
-                                            {item.label} &amp; unggah foto/video bukti di bawah
-                                          </label>
-                                          <input
-                                            id={`def-${insp.id}-${item.id}`}
-                                            className="inline-input"
+                                            aria-label={`Hasil baca ${meta.label}`}
+                                            className="inline-input mono"
                                             type="text"
-                                            value={defectNotes[insp.id]?.[item.id] ?? ""}
+                                            value={reading}
                                             onChange={(e) =>
-                                              setDefectNotes((prev) => ({
+                                              setSnSyncByInsp((prev) => ({
                                                 ...prev,
                                                 [insp.id]: {
                                                   ...(prev[insp.id] ?? {}),
-                                                  [item.id]: e.target.value
+                                                  [meta.key]: e.target.value
                                                 }
                                               }))
                                             }
-                                            placeholder="Mis. layar retak di sudut kiri / charger tidak ada"
+                                            placeholder={`Hasil OCR / ketik ${meta.label}`}
                                           />
                                         </div>
-                                      ) : null}
-                                    </div>
-                                  );
-                                })}
-                              </div>
-                            );
-                          })}
-
-                          {matchingSpecs.length > 0 ? (
-                            <div className="checklist-group">
-                              <strong>Spesifikasi Teknis</strong>
-                              <div className="spec-grid">
-                                {matchingSpecs.map((sp) => (
-                                  <div key={sp.id} className="rbac-field">
-                                    <label htmlFor={`sp-${insp.id}-${sp.id}`}>
-                                      {sp.label}
-                                      {sp.unit ? ` (${sp.unit})` : ""}
-                                      {sp.expected_value ? ` · standar: ${sp.expected_value}` : ""}
-                                    </label>
-                                    <input
-                                      id={`sp-${insp.id}-${sp.id}`}
-                                      type="text"
-                                      value={specValues[insp.id]?.[sp.id] ?? ""}
-                                      onChange={(e) =>
-                                        setSpecValues((prev) => ({
-                                          ...prev,
-                                          [insp.id]: {
-                                            ...(prev[insp.id] ?? {}),
-                                            [sp.id]: e.target.value
-                                          }
-                                        }))
-                                      }
-                                      placeholder={sp.expected_value ?? "Nilai aktual"}
-                                    />
+                                      );
+                                    })}
                                   </div>
-                                ))}
+                                </div>
+                              ) : null}
+
+                              {matchingSlots.length > 0 ? (
+                                <div className="checklist-group">
+                                  <div className="admin-item-header">
+                                    <strong>
+                                      Dokumentasi Foto / Video Lapangan (maks. 25 MiB)
+                                    </strong>
+                                    {requiredSlots.length > 0 ? (
+                                      <span className="rbac-meta mono">
+                                        {requiredFilledCount} / {requiredSlots.length} Foto Wajib ({requiredPercent}%)
+                                      </span>
+                                    ) : null}
+                                  </div>
+                                  {requiredSlots.length > 0 ? (
+                                    <div className="progress-bar-track" aria-hidden="true">
+                                      <div
+                                        className="progress-bar-fill"
+                                        style={{ width: `${requiredPercent}%` }}
+                                      />
+                                    </div>
+                                  ) : null}
+
+                                  <div className="evidence-slot-grid">
+                                    {matchingSlots.map((slot) => {
+                                      const slotAssets = inspAssets.filter(
+                                        (a) => a.slot_definition_id === slot.id
+                                      );
+                                      const hasFinalized = slotAssets.some(
+                                        (a) => a.upload_status === "FINALIZED"
+                                      );
+                                      return (
+                                        <div
+                                          key={slot.id}
+                                          className={`evidence-slot-card ${
+                                            hasFinalized ? "evidence-slot-filled" : ""
+                                          }`}
+                                        >
+                                          <div className="admin-item-header">
+                                            <span className="mono rbac-meta">
+                                              <strong>{slot.code}</strong>
+                                            </span>
+                                            <span
+                                              className={`status-badge ${
+                                                hasFinalized
+                                                  ? "status-badge-approved"
+                                                  : slot.required
+                                                    ? "status-badge-pending"
+                                                    : "status-badge-neutral"
+                                              }`}
+                                            >
+                                              {hasFinalized
+                                                ? `${slotAssets.length} Tersimpan`
+                                                : slot.required
+                                                  ? "Wajib"
+                                                  : "Opsional"}
+                                            </span>
+                                          </div>
+                                          <p className="rbac-meta">
+                                            <strong>{slot.label}</strong>
+                                          </p>
+                                          <label className="auth-button auth-button-secondary admin-btn-sm file-upload-label">
+                                            <UploadIcon size={15} />
+                                            <span>
+                                              {busyKey === `ev-${insp.id}`
+                                                ? "Mengunggah…"
+                                                : hasFinalized
+                                                  ? "Tambah / Ganti Bukti"
+                                                  : "Ambil / Unggah Bukti"}
+                                            </span>
+                                            <input
+                                              type="file"
+                                              accept="image/jpeg,image/png,image/webp,video/mp4,video/webm,application/pdf"
+                                              disabled={busyKey !== null}
+                                              className="is-hidden-input"
+                                              onChange={(e) => {
+                                                const file = e.target.files?.[0] ?? null;
+                                                void handleUploadEvidence(
+                                                  insp,
+                                                  file,
+                                                  slot.id,
+                                                  slot.code
+                                                );
+                                                e.currentTarget.value = "";
+                                              }}
+                                            />
+                                          </label>
+                                        </div>
+                                      );
+                                    })}
+                                  </div>
+                                </div>
+                              ) : (
+                                <p className="rbac-meta">
+                                  Instrumen ini tidak mendefinisikan slot foto khusus. Lanjutkan ke
+                                  tab Instrumen &amp; Checklist.
+                                </p>
+                              )}
+                            </div>
+                          ) : (
+                            <div className="admin-list" role="tabpanel" aria-label="Instrumen dan Checklist">
+                              {matchingSections.map((sec) => {
+                                const secItems = checklistItems.filter(
+                                  (it) => it.section_id === sec.id
+                                );
+                                return (
+                                  <div key={sec.id} className="checklist-group">
+                                    <div className="admin-item-header">
+                                      <strong>
+                                        {sec.code} — {sec.label}
+                                      </strong>
+                                      <span className="rbac-meta">
+                                        Default Baik; klik Ada Kekurangan bila ditemukan cacat
+                                      </span>
+                                    </div>
+
+                                    {secItems.map((item) => {
+                                      const isBoolLike =
+                                        item.answer_type === "PASS_FAIL" ||
+                                        item.answer_type === "YES_NO";
+                                      const okValue =
+                                        item.answer_type === "YES_NO" ? "YA" : "PASS";
+                                      const failValue =
+                                        item.answer_type === "YES_NO" ? "TIDAK" : "FAIL";
+                                      const currentVal =
+                                        checklistAnswers[insp.id]?.[item.id] ??
+                                        (isBoolLike ? okValue : "");
+                                      const isChecked = isBoolLike && currentVal !== failValue;
+
+                                      return (
+                                        <div key={item.id} className="admin-list">
+                                          <div className="checklist-row">
+                                            <span className="rbac-meta">
+                                              <strong>{item.label}</strong>
+                                              {item.required ? " *" : ""}
+                                            </span>
+
+                                            {isBoolLike ? (
+                                              <div
+                                                className="check-toggle-group"
+                                                role="group"
+                                                aria-label={item.label}
+                                              >
+                                                <button
+                                                  type="button"
+                                                  className={`check-toggle-btn ${
+                                                    isChecked ? "check-toggle-ok" : ""
+                                                  }`}
+                                                  aria-pressed={isChecked}
+                                                  onClick={() =>
+                                                    setChecklistAnswers((prev) => ({
+                                                      ...prev,
+                                                      [insp.id]: {
+                                                        ...(prev[insp.id] ?? {}),
+                                                        [item.id]: okValue
+                                                      }
+                                                    }))
+                                                  }
+                                                >
+                                                  ✓ {okValue} (Baik)
+                                                </button>
+                                                <button
+                                                  type="button"
+                                                  className={`check-toggle-btn ${
+                                                    !isChecked ? "check-toggle-fail" : ""
+                                                  }`}
+                                                  aria-pressed={!isChecked}
+                                                  onClick={() =>
+                                                    setChecklistAnswers((prev) => ({
+                                                      ...prev,
+                                                      [insp.id]: {
+                                                        ...(prev[insp.id] ?? {}),
+                                                        [item.id]: failValue
+                                                      }
+                                                    }))
+                                                  }
+                                                >
+                                                  ✕ Ada Kekurangan
+                                                </button>
+                                              </div>
+                                            ) : (
+                                              <input
+                                                id={`ci-${insp.id}-${item.id}`}
+                                                aria-label={item.label}
+                                                className="inline-input"
+                                                type={
+                                                  item.answer_type === "NUMBER" ? "number" : "text"
+                                                }
+                                                value={currentVal}
+                                                onChange={(e) =>
+                                                  setChecklistAnswers((prev) => ({
+                                                    ...prev,
+                                                    [insp.id]: {
+                                                      ...(prev[insp.id] ?? {}),
+                                                      [item.id]: e.target.value
+                                                    }
+                                                  }))
+                                                }
+                                                placeholder="Isi jawaban"
+                                              />
+                                            )}
+                                          </div>
+
+                                          {isBoolLike && !isChecked ? (
+                                            <div className="defect-callout">
+                                              <label
+                                                htmlFor={`def-${insp.id}-${item.id}`}
+                                                className="rbac-meta"
+                                              >
+                                                <strong>Wajib:</strong> Jelaskan
+                                                kekurangan/kerusakan {item.label}
+                                              </label>
+                                              <input
+                                                id={`def-${insp.id}-${item.id}`}
+                                                className="inline-input"
+                                                type="text"
+                                                value={defectNotes[insp.id]?.[item.id] ?? ""}
+                                                onChange={(e) =>
+                                                  setDefectNotes((prev) => ({
+                                                    ...prev,
+                                                    [insp.id]: {
+                                                      ...(prev[insp.id] ?? {}),
+                                                      [item.id]: e.target.value
+                                                    }
+                                                  }))
+                                                }
+                                                placeholder="Mis. layar retak di sudut kiri / charger tidak ada"
+                                              />
+                                              <div className="admin-inline">
+                                                <button
+                                                  type="button"
+                                                  className="auth-button auth-button-secondary admin-btn-sm"
+                                                  onClick={() =>
+                                                    setActiveTabByInsp((prev) => ({
+                                                      ...prev,
+                                                      [insp.id]: "docs"
+                                                    }))
+                                                  }
+                                                >
+                                                  <UploadIcon size={14} />
+                                                  <span>Lampirkan Foto/Video Kerusakan →</span>
+                                                </button>
+                                              </div>
+                                            </div>
+                                          ) : null}
+                                        </div>
+                                      );
+                                    })}
+                                  </div>
+                                );
+                              })}
+
+                              {matchingSpecs.length > 0 ? (
+                                <div className="checklist-group">
+                                  <strong>Spesifikasi Teknis</strong>
+                                  <div className="spec-grid">
+                                    {matchingSpecs.map((sp) => {
+                                      const fallbackSpecVal =
+                                        sp.expected_value && sp.expected_value.trim() !== "-"
+                                          ? sp.expected_value
+                                          : "";
+                                      const currentSpecVal =
+                                        specValues[insp.id]?.[sp.id] ?? fallbackSpecVal;
+                                      return (
+                                      <div key={sp.id} className="rbac-field">
+                                        <label htmlFor={`sp-${insp.id}-${sp.id}`}>
+                                          {sp.label}
+                                          {sp.unit ? ` (${sp.unit})` : ""}
+                                          {sp.expected_value
+                                            ? ` · standar: ${sp.expected_value}`
+                                            : ""}
+                                        </label>
+                                        <input
+                                          id={`sp-${insp.id}-${sp.id}`}
+                                          type="text"
+                                          value={currentSpecVal}
+                                          onChange={(e) =>
+                                            setSpecValues((prev) => ({
+                                              ...prev,
+                                              [insp.id]: {
+                                                ...(prev[insp.id] ?? {}),
+                                                [sp.id]: e.target.value
+                                              }
+                                            }))
+                                          }
+                                          placeholder={sp.expected_value ?? "Nilai aktual"}
+                                        />
+                                      </div>
+                                      );
+                                    })}
+                                  </div>
+                                </div>
+                              ) : null}
+
+                              <div className="rbac-field">
+                                <label htmlFor={`draft-${insp.id}`}>Catatan Draft Inspeksi</label>
+                                <input
+                                  id={`draft-${insp.id}`}
+                                  type="text"
+                                  value={draftNotes[insp.id] ?? ""}
+                                  onChange={(e) =>
+                                    setDraftNotes((prev) => ({
+                                      ...prev,
+                                      [insp.id]: e.target.value
+                                    }))
+                                  }
+                                  placeholder="Hasil pemeriksaan fisik unit"
+                                />
                               </div>
                             </div>
-                          ) : null}
-
-                          <div className="rbac-field">
-                            <label htmlFor={`draft-${insp.id}`}>Catatan Draft Inspeksi</label>
-                            <input
-                              id={`draft-${insp.id}`}
-                              type="text"
-                              value={draftNotes[insp.id] ?? ""}
-                              onChange={(e) =>
-                                setDraftNotes((prev) => ({ ...prev, [insp.id]: e.target.value }))
-                              }
-                              placeholder="Hasil pemeriksaan fisik unit"
-                            />
-                          </div>
+                          )}
 
                           <div className="admin-inline">
                             <button
@@ -1447,75 +2188,6 @@ export function InspectionsPanel({
                               <span>Simpan ke Antrean Offline</span>
                             </button>
                           </div>
-
-                          {matchingSlots.length > 0 ? (
-                            <div className="checklist-group">
-                              <strong>Dokumentasi Foto / Video Lapangan (maks. 25 MiB)</strong>
-                              <div className="evidence-slot-grid">
-                                {matchingSlots.map((slot) => {
-                                  const slotAssets = inspAssets.filter(
-                                    (a) => a.slot_definition_id === slot.id
-                                  );
-                                  const hasFinalized = slotAssets.some(
-                                    (a) => a.upload_status === "FINALIZED"
-                                  );
-                                  return (
-                                    <div
-                                      key={slot.id}
-                                      className={`evidence-slot-card ${
-                                        hasFinalized ? "evidence-slot-filled" : ""
-                                      }`}
-                                    >
-                                      <div className="admin-item-header">
-                                        <span className="mono rbac-meta">
-                                          <strong>{slot.code}</strong>
-                                        </span>
-                                        <span
-                                          className={`status-badge ${
-                                            hasFinalized
-                                              ? "status-badge-approved"
-                                              : slot.required
-                                                ? "status-badge-pending"
-                                                : "status-badge-neutral"
-                                          }`}
-                                        >
-                                          {hasFinalized
-                                            ? `${slotAssets.length} Tersimpan`
-                                            : slot.required
-                                              ? "Wajib"
-                                              : "Opsional"}
-                                        </span>
-                                      </div>
-                                      <p className="rbac-meta">
-                                        <strong>{slot.label}</strong>
-                                      </p>
-                                      <label className="auth-button auth-button-secondary admin-btn-sm file-upload-label">
-                                        <UploadIcon size={15} />
-                                        <span>
-                                          {busyKey === `ev-${insp.id}`
-                                            ? "Mengunggah…"
-                                            : hasFinalized
-                                              ? "Tambah / Ganti Bukti"
-                                              : "Ambil / Unggah Bukti"}
-                                        </span>
-                                        <input
-                                          type="file"
-                                          accept="image/jpeg,image/png,image/webp,video/mp4,video/webm,application/pdf"
-                                          disabled={busyKey !== null}
-                                          className="is-hidden-input"
-                                          onChange={(e) => {
-                                            const file = e.target.files?.[0] ?? null;
-                                            void handleUploadEvidence(insp, file, slot.id);
-                                            e.currentTarget.value = "";
-                                          }}
-                                        />
-                                      </label>
-                                    </div>
-                                  );
-                                })}
-                              </div>
-                            </div>
-                          ) : null}
                         </div>
                       ) : null}
 
@@ -1563,36 +2235,15 @@ export function InspectionsPanel({
                             type="button"
                             className="auth-button admin-btn-sm"
                             disabled={busyKey !== null}
-                            onClick={() => {
-                              const sectionIds = new Set(matchingSections.map((sec) => sec.id));
-                              const missingDefectCodes = checklistItems
-                                .filter((item) => sectionIds.has(item.section_id))
-                                .filter((item) => {
-                                  const val = checklistAnswers[insp.id]?.[item.id];
-                                  if (val !== "FAIL" && val !== "TIDAK") return false;
-                                  return !(defectNotes[insp.id]?.[item.id] ?? "").trim();
-                                })
-                                .map((item) => item.code);
-
-                              if (missingDefectCodes.length > 0) {
-                                setFeedback({
-                                  kind: "err",
-                                  text: `Item kekurangan (${missingDefectCodes.join(", ")}) wajib diisi keterangan kekurangannya sebelum Submit.`
-                                });
-                                return;
-                              }
-
-                              void callApi(
-                                `sub-${insp.id}`,
-                                "/api/v1/inspections/submit",
-                                {
-                                  inspection_id: insp.id,
-                                  expected_row_version: insp.row_version,
-                                  submit_reason: reason || null
-                                },
-                                "Inspeksi berhasil disubmit (revisi baru dibuat)"
-                              );
-                            }}
+                            onClick={() =>
+                              void handleSaveAndSubmit(
+                                insp,
+                                matchingSections,
+                                matchingSpecs,
+                                inspAssets,
+                                reason
+                              )
+                            }
                           >
                             <CheckCircleIcon size={15} />
                             <span>Kirim untuk Review</span>
@@ -1766,7 +2417,8 @@ export function InspectionsPanel({
               <div className="admin-list">
                 {activeClaims.map((claim) => {
                   const u = unitById.get(claim.unit_id);
-                  const snLabel = u?.serial_normalized ?? u?.serial_raw ?? claim.unit_id.slice(0, 8);
+                  const snLabel =
+                    u?.serial_normalized ?? u?.serial_raw ?? claim.unit_id.slice(0, 8);
                   return (
                     <article key={claim.id} className="admin-item">
                       <div className="admin-item-header">

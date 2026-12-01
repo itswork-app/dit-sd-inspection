@@ -1,6 +1,11 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
-import { RoleDashboard, type DashboardData, type DashboardQueueUnit } from "@/app/dashboard/role-dashboard";
+import {
+  RoleDashboard,
+  type DashboardData,
+  type DashboardInspectorContext,
+  type DashboardQueueUnit
+} from "@/app/dashboard/role-dashboard";
 import { AppTopbar } from "@/components/app-topbar";
 import { loadSelfAccountSnapshot } from "@/lib/auth/account";
 import { getVerifiedIdentity } from "@/lib/auth/identity";
@@ -35,14 +40,22 @@ export default async function RoleDashboardPage() {
   }
 
   const selfSnapshot = await loadSelfAccountSnapshot(supabase, identity.actorId);
-  if (selfSnapshot.status !== "ok" || !selfSnapshot.user || selfSnapshot.user.account_status !== "APPROVED") {
+  if (
+    selfSnapshot.status !== "ok" ||
+    !selfSnapshot.user ||
+    selfSnapshot.user.account_status !== "APPROVED"
+  ) {
     redirect("/auth/pending");
   }
 
   const activeRoles = extractActiveRoles(selfSnapshot.roles);
   const roleSet = new Set(activeRoles);
 
-  const needsProjects = roleSet.has("super_admin") || roleSet.has("admin") || roleSet.has("korlap");
+  const needsProjects =
+    roleSet.has("super_admin") ||
+    roleSet.has("admin") ||
+    roleSet.has("korlap") ||
+    roleSet.has("inspector");
   const needsInspections =
     roleSet.has("inspector") ||
     roleSet.has("reviewer") ||
@@ -50,7 +63,8 @@ export default async function RoleDashboardPage() {
     roleSet.has("korlap") ||
     roleSet.has("super_admin") ||
     roleSet.has("admin");
-  const needsDocs = roleSet.has("print_officer") || roleSet.has("super_admin") || roleSet.has("admin");
+  const needsDocs =
+    roleSet.has("print_officer") || roleSet.has("super_admin") || roleSet.has("admin");
 
   const [
     notifRes,
@@ -58,7 +72,12 @@ export default async function RoleDashboardPage() {
     approvedUsersRes,
     projectsRes,
     sessionsRes,
+    locationsRes,
+    teamsRes,
+    instrumentsRes,
     assignmentsRes,
+    targetPlansRes,
+    targetAllocsRes,
     conflictsRes,
     claimsRes,
     abortsRes,
@@ -81,13 +100,39 @@ export default async function RoleDashboardPage() {
       ? supabase.from("app_users").select("id").eq("account_status", "APPROVED").limit(200)
       : Promise.resolve({ data: [] }),
     needsProjects
-      ? supabase.from("projects").select("id, status").limit(100)
+      ? supabase.from("projects").select("id, code, name, status").limit(100)
       : Promise.resolve({ data: [] }),
     needsProjects
-      ? supabase.from("sessions").select("id, status").limit(200)
+      ? supabase.from("sessions").select("id, project_id, code, status, starts_at, ends_at").limit(200)
+      : Promise.resolve({ data: [] }),
+    roleSet.has("inspector")
+      ? supabase.from("locations").select("id, code, name").limit(200)
+      : Promise.resolve({ data: [] }),
+    roleSet.has("inspector")
+      ? supabase.from("teams").select("id, code, name").limit(200)
+      : Promise.resolve({ data: [] }),
+    roleSet.has("inspector")
+      ? supabase.from("instruments").select("id, code, name").limit(100)
       : Promise.resolve({ data: [] }),
     roleSet.has("admin") || roleSet.has("inspector")
-      ? supabase.from("operational_assignments").select("id").eq("status", "PUBLISHED").limit(200)
+      ? supabase
+          .from("operational_assignments")
+          .select("id, project_id, session_id, location_id, team_id, instrument_id, status")
+          .eq("status", "PUBLISHED")
+          .limit(200)
+      : Promise.resolve({ data: [] }),
+    roleSet.has("inspector")
+      ? supabase
+          .from("target_plans")
+          .select("id, session_id, status")
+          .eq("status", "PUBLISHED")
+          .limit(100)
+      : Promise.resolve({ data: [] }),
+    roleSet.has("inspector")
+      ? supabase
+          .from("target_allocations")
+          .select("target_plan_id, assignment_id, target_date, quantity")
+          .limit(500)
       : Promise.resolve({ data: [] }),
     roleSet.has("admin")
       ? supabase.from("unit_identity_conflicts").select("id").eq("status", "OPEN").limit(100)
@@ -104,7 +149,7 @@ export default async function RoleDashboardPage() {
     needsInspections
       ? supabase
           .from("inspections")
-          .select("id, unit_id, status, current_revision_no, updated_at")
+          .select("id, unit_id, session_id, status, current_revision_no, updated_at")
           .order("updated_at", { ascending: false })
           .limit(200)
       : Promise.resolve({ data: [] }),
@@ -139,7 +184,13 @@ export default async function RoleDashboardPage() {
   );
 
   const mapQueue = (
-    rows: Array<{ id: string; unit_id: string; status: string; current_revision_no: number; updated_at: string }>
+    rows: Array<{
+      id: string;
+      unit_id: string;
+      status: string;
+      current_revision_no: number;
+      updated_at: string;
+    }>
   ): DashboardQueueUnit[] =>
     rows.slice(0, 5).map((r) => {
       const unit = unitById.get(r.unit_id);
@@ -163,6 +214,75 @@ export default async function RoleDashboardPage() {
   const sessions = sessionsRes.data ?? [];
   const attendance = attendanceRes.data ?? [];
   const docs = docsRes.data ?? [];
+  const publishedAssignments = assignmentsRes.data ?? [];
+
+  let inspectorContext: DashboardInspectorContext | null = null;
+  if (roleSet.has("inspector")) {
+    const projectById = new Map(projects.map((p) => [p.id, p]));
+    const sessionById = new Map(sessions.map((s) => [s.id, s]));
+    const locById = new Map((locationsRes.data ?? []).map((l) => [l.id, l]));
+    const teamById = new Map((teamsRes.data ?? []).map((t) => [t.id, t]));
+    const instById = new Map((instrumentsRes.data ?? []).map((i) => [i.id, i]));
+
+    const primaryAssignment =
+      publishedAssignments.find((a) => sessionById.get(a.session_id)?.status === "ACTIVE") ??
+      publishedAssignments[0] ??
+      null;
+
+    if (primaryAssignment) {
+      const proj = projectById.get(primaryAssignment.project_id);
+      const sess = sessionById.get(primaryAssignment.session_id);
+      const loc = locById.get(primaryAssignment.location_id);
+      const team = teamById.get(primaryAssignment.team_id);
+      const inst = instById.get(primaryAssignment.instrument_id);
+
+      const publishedPlanIds = new Set(
+        (targetPlansRes.data ?? [])
+          .filter((tp) => tp.session_id === primaryAssignment.session_id)
+          .map((tp) => tp.id)
+      );
+      const sessionAllocs = (targetAllocsRes.data ?? []).filter((al) =>
+        publishedPlanIds.has(al.target_plan_id)
+      );
+
+      const todayJakarta = new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Jakarta" });
+      const todayAllocs = sessionAllocs.filter((al) => al.target_date === todayJakarta);
+      const usingSessionFallback = todayAllocs.length === 0;
+      const targetQty = (usingSessionFallback ? sessionAllocs : todayAllocs).reduce(
+        (sum, al) => sum + Number(al.quantity || 0),
+        0
+      );
+      const actualCompleted = inspections.filter(
+        (i) =>
+          i.session_id === primaryAssignment.session_id &&
+          (i.status === "SUBMITTED" || i.status === "APPROVED")
+      ).length;
+
+      inspectorContext = {
+        activeAssignment: {
+          projectCode: proj?.code ?? "-",
+          projectName: proj?.name ?? "Proyek Aktif",
+          sessionCode: sess?.code ?? "-",
+          sessionStatus: sess?.status ?? "ACTIVE",
+          sessionStartsAt: sess?.starts_at ?? "",
+          sessionEndsAt: sess?.ends_at ?? "",
+          locationName: loc?.name ?? loc?.code ?? "-",
+          teamName: team?.name ?? team?.code ?? "-",
+          instrumentName: inst ? `${inst.code} — ${inst.name}` : "-"
+        },
+        dailyTarget:
+          targetQty > 0
+            ? {
+                targetDate: todayJakarta,
+                targetQty,
+                actualSubmittedOrApproved: actualCompleted,
+                percent: Math.min(100, Math.round((actualCompleted / targetQty) * 100)),
+                isSessionTotalFallback: usingSessionFallback
+              }
+            : null
+      };
+    }
+  }
 
   const data: DashboardData = {
     userName: selfSnapshot.user.display_name,
@@ -178,7 +298,7 @@ export default async function RoleDashboardPage() {
     activeProjectsCount: projects.filter((p) => p.status === "ACTIVE").length,
     activeSessionsCount: sessions.filter((s) => s.status === "ACTIVE").length,
     draftSessionsCount: sessions.filter((s) => s.status === "DRAFT").length,
-    publishedAssignmentsCount: (assignmentsRes.data ?? []).length,
+    publishedAssignmentsCount: publishedAssignments.length,
     openConflictsCount: (conflictsRes.data ?? []).length,
     activeClaimsCount: (claimsRes.data ?? []).length,
     pendingAbortsCount: (abortsRes.data ?? []).length,
@@ -197,7 +317,8 @@ export default async function RoleDashboardPage() {
       documentType: d.document_type,
       versionNo: d.version_no,
       generatedAt: d.generated_at
-    }))
+    })),
+    inspectorContext
   };
 
   return (

@@ -4,6 +4,7 @@ import { useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
 import { FeedbackBanner, type FeedbackState } from "@/components/ui/feedback-banner";
 import { StatusBadge } from "@/components/ui/status-badge";
+import { PRESET_TEMPLATES } from "@/lib/inspections/instrument-presets";
 
 type ProjectRow = {
   id: string;
@@ -90,47 +91,6 @@ type WorkspacePanelProps = {
   units: UnitRow[];
   unitAssociations: UnitAssocRow[];
 };
-
-const PRESET_TEMPLATES = {
-  IFP: {
-    sections: [
-      {
-        code: "SEC_PHYS",
-        label: "Pemeriksaan Fisik IFP",
-        items: [
-          { code: "ITEM_SCREEN", label: "Layar panel utuh tanpa retak", answer_type: "PASS_FAIL", required: true },
-          { code: "ITEM_POWER", label: "Unit menyala dan fungsi sentuh normal", answer_type: "YES_NO", required: true }
-        ]
-      }
-    ],
-    spec_fields: [
-      { code: "SPEC_SIZE", label: "Ukuran Layar", value_type: "TEXT", expected_value: "75", unit: "inch", required: true }
-    ],
-    evidence_slots: [
-      { code: "EVD_FRONT", label: "Foto Depan & Nomor Seri", required: true, allowed_media_types: ["image/jpeg", "image/png", "image/webp"] },
-      { code: "EVD_DEFECT", label: "Dokumentasi Kekurangan/Kerusakan (Foto/Video)", required: false, allowed_media_types: ["image/jpeg", "image/png", "image/webp", "video/mp4", "video/webm"] }
-    ]
-  },
-  SB: {
-    sections: [
-      {
-        code: "SEC_FRAME",
-        label: "Struktur & Roda Standing Bracket",
-        items: [
-          { code: "ITEM_BOLT", label: "Baut pengunci & rangka lengkap", answer_type: "PASS_FAIL", required: true },
-          { code: "ITEM_LOCK", label: "Rem roda berfungsi baik", answer_type: "YES_NO", required: true }
-        ]
-      }
-    ],
-    spec_fields: [
-      { code: "SPEC_MAT", label: "Material Rangka", value_type: "TEXT", expected_value: "Baja", unit: null, required: true }
-    ],
-    evidence_slots: [
-      { code: "EVD_BRACKET", label: "Foto Unit Standing Bracket", required: true, allowed_media_types: ["image/jpeg", "image/png", "image/webp"] },
-      { code: "EVD_DEFECT", label: "Dokumentasi Kekurangan/Kerusakan (Foto/Video)", required: false, allowed_media_types: ["image/jpeg", "image/png", "image/webp", "video/mp4", "video/webm"] }
-    ]
-  }
-} as const;
 
 export function WorkspacePanel({
   projects,
@@ -862,8 +822,8 @@ export function WorkspacePanel({
                     ))}
                   </select>
                   <select aria-label="Preset template" className="inline-input" value={draftPreset} onChange={(e) => setDraftPreset(e.target.value as "IFP" | "SB")}>
-                    <option value="IFP">Preset Standar IFP</option>
-                    <option value="SB">Preset Standar Standing Bracket</option>
+                    <option value="IFP">Preset Lengkap IFP (49 Checklist, 14 Spec, 10 Foto Wajib)</option>
+                    <option value="SB">Preset Lengkap Standing Bracket (19 Checklist, 5 Foto Wajib)</option>
                   </select>
                   <button className="auth-button auth-button-secondary admin-btn-sm" type="submit" disabled={busyKey !== null || !draftInstId}>
                     Simpan Draft Versi

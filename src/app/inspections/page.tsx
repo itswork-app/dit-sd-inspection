@@ -22,7 +22,11 @@ export default async function InspectionsPage() {
   }
 
   const selfSnapshot = await loadSelfAccountSnapshot(supabase, identity.actorId);
-  if (selfSnapshot.status !== "ok" || !selfSnapshot.user || selfSnapshot.user.account_status !== "APPROVED") {
+  if (
+    selfSnapshot.status !== "ok" ||
+    !selfSnapshot.user ||
+    selfSnapshot.user.account_status !== "APPROVED"
+  ) {
     redirect("/auth/pending");
   }
 
@@ -41,11 +45,19 @@ export default async function InspectionsPage() {
     draftCtxRes,
     assignRes,
     instRes,
-    unitsRes
+    unitsRes,
+    projectsRes,
+    sessionsRes,
+    locationsRes,
+    teamsRes,
+    targetPlansRes,
+    targetAllocsRes
   ] = await Promise.all([
     supabase
       .from("inspections")
-      .select("id, unit_id, project_id, session_id, instrument_version_id, status, current_revision_no, row_version, updated_at")
+      .select(
+        "id, unit_id, project_id, session_id, instrument_version_id, status, current_revision_no, row_version, updated_at"
+      )
       .order("updated_at", { ascending: false })
       .limit(100),
     supabase
@@ -65,7 +77,9 @@ export default async function InspectionsPage() {
       .limit(50),
     supabase
       .from("evidence_assets")
-      .select("id, inspection_id, slot_definition_id, mime_type, observed_byte_size, expected_byte_size, upload_status, created_at")
+      .select(
+        "id, inspection_id, slot_definition_id, mime_type, observed_byte_size, expected_byte_size, upload_status, created_at"
+      )
       .order("created_at", { ascending: false })
       .limit(200),
     supabase
@@ -97,7 +111,9 @@ export default async function InspectionsPage() {
       .limit(500),
     supabase
       .from("specification_fields")
-      .select("id, instrument_version_id, code, label, value_type, expected_value, unit, required, sort_order")
+      .select(
+        "id, instrument_version_id, code, label, value_type, expected_value, unit, required, sort_order"
+      )
       .order("sort_order", { ascending: true })
       .limit(200),
     supabase
@@ -106,22 +122,29 @@ export default async function InspectionsPage() {
       .limit(100),
     supabase
       .from("operational_assignments")
-      .select("id, project_id, session_id, instrument_id, instrument_version_id, status")
+      .select(
+        "id, project_id, session_id, location_id, team_id, instrument_id, instrument_version_id, status"
+      )
       .eq("status", "PUBLISHED")
       .limit(100),
-    supabase
-      .from("instruments")
-      .select("id, code, name, instrument_type")
-      .limit(100),
+    supabase.from("instruments").select("id, code, name, instrument_type").limit(100),
     supabase
       .from("units")
       .select("id, instrument_type, serial_raw, serial_normalized")
       .order("created_at", { ascending: false })
-      .limit(200)
+      .limit(200),
+    supabase.from("projects").select("id, code, name, status").limit(100),
+    supabase.from("sessions").select("id, project_id, code, status, starts_at, ends_at").limit(200),
+    supabase.from("locations").select("id, project_id, code, name").limit(200),
+    supabase.from("teams").select("id, project_id, code, name").limit(200),
+    supabase.from("target_plans").select("id, session_id, status").eq("status", "PUBLISHED").limit(100),
+    supabase
+      .from("target_allocations")
+      .select("target_plan_id, assignment_id, target_date, quantity")
+      .limit(500)
   ]);
 
   const schemaMissing = Boolean(inspRes.error || claimsRes.error || revRes.error || abortRes.error);
-
   const activeRoles = extractActiveRoles(selfSnapshot.roles);
 
   return (
@@ -144,10 +167,19 @@ export default async function InspectionsPage() {
       ) : (
         <InspectionsPanel
           activeRoles={activeRoles}
-          inspections={(inspRes.data ?? []).map((i) => ({ ...i, row_version: String(i.row_version) }))}
-          activeClaims={(claimsRes.data ?? []).map((c) => ({ ...c, row_version: String(c.row_version) }))}
+          inspections={(inspRes.data ?? []).map((i) => ({
+            ...i,
+            row_version: String(i.row_version)
+          }))}
+          activeClaims={(claimsRes.data ?? []).map((c) => ({
+            ...c,
+            row_version: String(c.row_version)
+          }))}
           revisions={revRes.data ?? []}
-          abortRequests={(abortRes.data ?? []).map((a) => ({ ...a, row_version: String(a.row_version) }))}
+          abortRequests={(abortRes.data ?? []).map((a) => ({
+            ...a,
+            row_version: String(a.row_version)
+          }))}
           evidenceAssets={evRes.data ?? []}
           evidenceSlots={slotsRes.data ?? []}
           documentTemplates={tmplRes.data ?? []}
@@ -164,6 +196,12 @@ export default async function InspectionsPage() {
           assignments={assignRes.data ?? []}
           instruments={instRes.data ?? []}
           units={unitsRes.data ?? []}
+          projects={projectsRes.data ?? []}
+          sessions={sessionsRes.data ?? []}
+          locations={locationsRes.data ?? []}
+          teams={teamsRes.data ?? []}
+          targetPlans={targetPlansRes.data ?? []}
+          targetAllocations={targetAllocsRes.data ?? []}
         />
       )}
 
